@@ -51,6 +51,12 @@ export const auth={
     refreshing=(globalThis.navigator?.locks?.request?navigator.locks.request(SESSION_KEY,run):run()).finally(()=>refreshing=null);
     return refreshing;
   },
+  async recover(email,redirectTo){
+    return request('/auth/v1/recover?redirect_to='+encodeURIComponent(redirectTo),{body:{email}});
+  },
+  async setRecoveredPassword(password,token){
+    return request('/auth/v1/user',{method:'PUT',body:{password},token});
+  },
   clear(){generation++;save(null);},
   async logout(){
     const token=session?.access_token;this.clear();

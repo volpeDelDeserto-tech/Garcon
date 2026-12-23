@@ -37,3 +37,22 @@ test('connessione assente restituisce errore di rete, non falsifica successo',as
   await assert.rejects(auth.login(user.email,'mock-password'),/non raggiungibile/);
   assert.equal(auth.session(),null);
 });
+test('recupero password: richieste senza token persistito',async()=>{
+  let called=0;
+  globalThis.fetch=async (url,options)=>{
+    called++;
+    if(url.includes('/recover?')){
+      assert.equal(JSON.parse(options.body).email,'mock@example.test');
+      assert(!options.headers.Authorization);
+      return json({});
+    }
+    assert(url.endsWith('/auth/v1/user'));assert.equal(options.method,'PUT');
+    assert.equal(options.headers.Authorization,'Bearer mock-recovery');
+    assert.equal(JSON.parse(options.body).password,'new-mock-password');
+    return json({id:'mock-user'});
+  };
+  await auth.recover('mock@example.test','https://example.test/garcon/');
+  await auth.setRecoveredPassword('new-mock-password','mock-recovery');
+  assert.equal(called,2);assert.equal(auth.session(),null);
+  assert(!JSON.stringify([...memory.values()]).includes('mock-recovery'));
+});

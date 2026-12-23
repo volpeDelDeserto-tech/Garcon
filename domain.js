@@ -35,3 +35,19 @@ export function historicalScore(d){
 }
 export function criterionMean(d,k){if(!d.published_at)return null;return mean((d.published_ballots||[]).map(b=>b.scores[k]));}
 export function localDate(){const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');}
+
+// Riproduce la logica della classifica annuale Excel dai voti originari:
+// somma delle voci numeriche, medie dei bonus, soglia per il tema.
+export function annualScore(d){
+  if(!d.published_at)return null;
+  let total=0,any=false;
+  for(const c of d.criteria||[]){
+    const values=(d.published_ballots||[]).map(b=>b.scores?.[c.key]).filter(v=>typeof v==='number'&&Number.isFinite(v));
+    if(!values.length)continue;
+    any=true;
+    const sum=values.reduce((a,b)=>a+b,0);
+    const v=c.aggregation==='mean'?sum/values.length:c.aggregation==='threshold'?(sum>=c.threshold?c.bonus:0):sum;
+    total+=v*(c.weight??1);
+  }
+  return any?Math.round(total*1000000)/1000000:null;
+}

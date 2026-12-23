@@ -1,11 +1,11 @@
 import {auth,rpc,ApiError} from './api.js';
 import * as db from './store.js';
 import {CONFIG} from './config.js';
-import {DEFAULT_CRITERIA,core,parseScore,money,euro,fmt,mean,safeSnapshot,historicalScore,criterionMean,localDate} from './domain.js';
+import {DEFAULT_CRITERIA,core,parseScore,money,euro,fmt,mean,safeSnapshot,historicalScore,criterionMean,annualScore,localDate} from './domain.js';
 
 const root=document.querySelector('#app');
 const blank=()=>({catalog:{members:[],seasons:[],season_members:[],restaurants:[]},dinners:[]});
-const S={page:'home',id:null,year:null,me:null,data:blank(),drafts:{},pending:{},notes:[],syncing:false,last:null,error:'',ready:false};
+const S={page:'home',id:null,year:null,me:null,data:blank(),drafts:{},pending:{},notes:[],syncing:false,last:null,error:'',ready:false,memberList:[],recoveryToken:null,loginMode:'login'};
 const esc=v=>String(v??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
 const e=esc;
 const key=kind=>'user:'+auth.session()?.user.id+':'+kind;
@@ -29,7 +29,7 @@ function remember(){return Promise.all([db.put(key('profile'),S.me),db.put(key('
 function saveDrafts(){return db.put(key('drafts'),S.drafts);}
 function savePending(){return db.put(key('pending'),S.pending);}
 function replaceDinner(d){const index=S.data.dinners.findIndex(x=>x.id===d.id);if(!d.published_at)d.published_ballots=[];if(index<0)S.data.dinners.unshift(d);else S.data.dinners[index]=d;}
-function safeRender(){if(!S.me||!['vote','create','year','note-edit'].includes(S.page))render();else{const el=document.querySelector('#sync-status');if(el)el.textContent=statusText();}}
+function safeRender(){if(!S.me||!['vote','create','year','note-edit','admin-vote','edit-dinner','members'].includes(S.page))render();else{const el=document.querySelector('#sync-status');if(el)el.textContent=statusText();}}
 async function loadLocal(){
   const [profile,cache,drafts,pending,notes]=await Promise.all(['profile','snapshot','drafts','pending','notes'].map(x=>db.get(key(x))));
   S.me=profile||null;S.data=cache?.data?safeSnapshot(cache.data):blank();S.last=cache?.last||null;S.drafts=drafts||{};S.pending=pending||{};S.notes=Array.isArray(notes)?notes:[];
@@ -37,7 +37,7 @@ async function loadLocal(){
 let syncTask=null;
 async function sync({manual=false}={}){
   if(syncTask)return syncTask;
-  if(!auth.session())return;
+  if(!auth.session()||S.recoveryToken)return;
   if(!navigator.onLine){S.error='Connessione assente';safeRender();return;}
   S.syncing=true;S.error='';safeRender();
   const account=auth.session().user.id;
@@ -78,7 +78,10 @@ async function sync({manual=false}={}){
   return syncTask;
 }
 function loginHtml(){
-  return '<main class="login"><div class="intro"><div class="wordmark">Garçon<span>.</span></div><p class="muted">Le nostre cene</p></div><section class="card"><h2>Accedi</h2><form id="login-form" class="stack">'+field('E-mail','<input name="email" type="email" required autocomplete="username" placeholder="nome@esempio.it">')+field('Password','<input name="password" type="password" required autocomplete="current-password">')+'<div id="form-msg">'+notice(S.error,'error')+'</div><button class="primary" type="submit">Entra</button></form></section><p class="small muted">Accesso riservato ai partecipanti autorizzati. Per il primo accesso serve Internet.</p><div class="small muted">Versione '+CONFIG.version+'</div></main>';
+  const intro='<main class="login"><div class="intro"><div class="wordmark">Garçon<span>.</span></div><p class="muted">Le nostre cene</p></div>';
+  if(S.loginMode==='recover')return intro+'<section class="card"><h2>Recupera password</h2><form id="recover-form" class="stack">'+field('E-mail','<input name="email" type="email" required autocomplete="username">')+'<p class="hint">L’invio richiede che Supabase sia configurato per spedire e-mail di recupero.</p><div id="form-msg"></div><button class="primary" type="submit">Invia link di recupero</button>'+btn('Torna al login','login-mode','secondary')+'</form></section></main>';
+  if(S.recoveryToken)return intro+'<section class="card"><h2>Nuova password</h2><form id="reset-form" class="stack">'+field('Nuova password','<input name="password" type="password" minlength="8" required autocomplete="new-password">')+field('Conferma password','<input name="confirm" type="password" minlength="8" required autocomplete="new-password">')+'<div id="form-msg"></div><button class="primary" type="submit">Salva nuova password</button>'+btn('Annulla','login-mode','secondary')+'</form></section></main>';
+  return intro+'<section class="card"><h2>Accedi</h2><form id="login-form" class="stack">'+field('E-mail','<input name="email" type="email" required autocomplete="username" placeholder="nome@esempio.it">')+field('Password','<input name="password" type="password" required autocomplete="current-password">')+'<div id="form-msg">'+notice(S.error,'error')+'</div><button class="primary" type="submit">Entra</button>'+btn('Password dimenticata?','recover-mode','text-button')+'</form></section><p class="small muted">Accesso riservato ai partecipanti autorizzati. Per il primo accesso serve Internet.</p><div class="small muted">Versione '+CONFIG.version+'</div></main>';
 }
 function homeHtml(){
   const open=S.data.dinners.filter(d=>!d.published_at);
@@ -115,11 +118,11 @@ function attendance(d){
 function dinnerHtml(d){
   if(!d)return title('Cena')+empty('Cena non trovata','Aggiorna il database.');
   const p=S.pending[d.id];const own=d.attendees?.some(a=>a.member_id===S.me.id);
-  return title(d.restaurant_name,date(d.dinner_date))+'<div class="spaced"><section class="card"><div class="row"><span>Scelto da</span><strong>'+e(memberName(d.organizer_id))+'</strong></div><div class="row"><span>Tema</span><strong>'+e(d.theme||'—')+'</strong></div><div class="row"><span>Chi guida</span><strong>'+e(memberName(d.driver_id))+'</strong></div><div class="row"><span>Costo a testa</span><strong>'+e(euro(d.cost_per_person))+'</strong></div></section>'+attendance(d)+(d.published_at?resultsHtml(d):own?'<div class="stack">'+(p?notice(p.error?'Invio non riuscito: '+p.error:'Voto salvato sul telefono, in attesa di sincronizzazione.',p.error?'error':''):'')+(p?btn('Annulla invio in attesa','cancel-pending','secondary','data-id="'+e(d.id)+'"'):btn(d.my_ballot?'Modifica i miei voti':'Inserisci i miei voti','vote','primary','data-id="'+e(d.id)+'"'))+'</div>':notice('Non risulti presente alla cena.'))+btn('Aggiorna','sync','secondary')+'</div>';
+  return title(d.restaurant_name,date(d.dinner_date))+'<div class="spaced">'+(d.legacy_source&&!d.published_at?notice('Storico Excel incompleto: i risultati saranno disponibili solo dopo i voti mancanti.'):'')+'<section class="card"><div class="row"><span>Scelto da</span><strong>'+e(memberName(d.organizer_id))+'</strong></div><div class="row"><span>Tema</span><strong>'+e(d.theme||'—')+'</strong></div><div class="row"><span>Chi guida</span><strong>'+e(memberName(d.driver_id))+'</strong></div><div class="row"><span>Costo a testa</span><strong>'+e(euro(d.cost_per_person))+'</strong></div></section>'+attendance(d)+(d.published_at?resultsHtml(d):own?'<div class="stack">'+(p?notice(p.error?'Invio non riuscito: '+p.error:'Voto salvato sul telefono, in attesa di sincronizzazione.',p.error?'error':''):'')+(p?btn('Annulla invio in attesa','cancel-pending','secondary','data-id="'+e(d.id)+'"'):btn(d.my_ballot?'Modifica i miei voti':'Inserisci i miei voti','vote','primary','data-id="'+e(d.id)+'"'))+'</div>':notice('Non risulti presente alla cena.'))+((S.me.is_admin||(!d.published_at&&d.organizer_id===S.me.id))?'<section class="card"><h3>Gestione cena</h3>'+btn('Modifica dati','edit-dinner','secondary','data-id="'+e(d.id)+'"')+(S.me.is_admin?btn('Elimina cena','delete-dinner','danger','data-id="'+e(d.id)+'"'):'')+'</section>':'')+btn('Aggiorna','sync','secondary')+'</div>';
 }
 function resultsHtml(d){
-  const ballots=d.published_ballots||[],score=historicalScore(d);
-  return '<section class="card"><p class="eyebrow">Confronto storico</p><div class="row"><div class="count">'+e(fmt(score))+' <span class="small muted">/ 30</span></div></div><p class="hint">Somma delle medie di menù, location e conto. Esclude i valori N/D.</p></section><section class="card"><h2>Voti della cena</h2><div class="table-wrap"><table><thead><tr><th>Criterio</th>'+ballots.map(b=>'<th>'+e(memberName(b.member_id))+'</th>').join('')+'<th>Media</th></tr></thead><tbody>'+d.criteria.map(c=>'<tr><td>'+e(c.label)+'</td>'+ballots.map(b=>'<td>'+e(c.type==='yesno'?(b.scores[c.key]==null?'—':b.scores[c.key]===1?'Sì':'No'):fmt(b.scores[c.key]))+'</td>').join('')+'<td>'+e(fmt(criterionMean(d,c.key)))+'</td></tr>').join('')+'</tbody></table></div><p class="hint">Punteggio annuale completo: verrà verificato con le regole del vostro Excel.</p></section>';
+  const ballots=d.published_ballots||[],score=historicalScore(d),annual=annualScore(d);
+  return '<section class="card"><p class="eyebrow">Punteggio annuale</p><div class="count">'+e(fmt(annual))+'</div><p class="hint">Regole salvate per questa cena.</p></section><section class="card"><p class="eyebrow">Confronto storico</p><div class="row"><div class="count">'+e(fmt(score))+' <span class="small muted">/ 30</span></div></div><p class="hint">Somma delle medie di menù, location e conto. Esclude i valori N/D.</p></section><section class="card"><h2>Voti della cena</h2><div class="table-wrap"><table><thead><tr><th>Criterio</th>'+ballots.map(b=>'<th>'+e(memberName(b.member_id))+'</th>').join('')+'<th>Media</th></tr></thead><tbody>'+d.criteria.map(c=>'<tr><td>'+e(c.label)+'</td>'+ballots.map(b=>'<td>'+e(c.type==='yesno'?(b.scores[c.key]==null?'—':b.scores[c.key]===1?'Sì':'No'):fmt(b.scores[c.key]))+'</td>').join('')+'<td>'+e(fmt(criterionMean(d,c.key)))+'</td></tr>').join('')+'</tbody></table></div></section>'+(S.me.is_admin?'<section class="card"><h3>Correzione amministrativa</h3>'+ballots.map(b=>btn('Correggi voto di '+memberName(b.member_id),'admin-vote','secondary','data-id="'+e(d.id)+'" data-member="'+e(b.member_id)+'"')).join('')+'</section>':'');
 }
 function voteHtml(d){
   if(!d||d.published_at)return title('Valutazione')+notice('La cena è già conclusa.');
@@ -138,10 +141,16 @@ function archiveHtml(){
 }
 function statsHtml(){
   const items=S.data.dinners.filter(d=>d.published_at);const withCost=items.filter(d=>d.cost_per_person!=null);
-  return title('Statistiche','Seleziona cosa consultare.')+'<div class="stack">'+[['ranking','Classifica storica','Menù, location e conto'],['spese','Spese','Costo a persona'],['anni','Cene per anno','Numero di visite']].map(([id,t,s])=>'<button class="card-button" data-action="stat" data-id="'+id+'"><div class="row"><h3>'+t+'</h3><span class="arrow">›</span></div><p class="hint">'+s+'</p></button>').join('')+(!items.length?notice('Nessuna cena conclusa da analizzare.'):notice(items.length+' cene concluse · '+withCost.length+' con costo registrato'))+'</div>';
+  return title('Statistiche','Seleziona cosa consultare.')+'<div class="stack">'+[['annual','Classifica annuale','Tutti i criteri dell’anno'],['ranking','Classifica storica','Menù, location e conto'],['spese','Spese','Costo a persona'],['anni','Cene per anno','Numero di visite']].map(([id,t,s])=>'<button class="card-button" data-action="stat" data-id="'+id+'"><div class="row"><h3>'+t+'</h3><span class="arrow">›</span></div><p class="hint">'+s+'</p></button>').join('')+(!items.length?notice('Nessuna cena conclusa da analizzare.'):notice(items.length+' cene concluse · '+withCost.length+' con costo registrato'))+'</div>';
 }
 function statHtml(id){
   const items=S.data.dinners.filter(d=>d.published_at);
+  if(id==='annual')return title('Classifica annuale')+'<div class="stack">'+(S.data.catalog.seasons.map(y=>btn(String(y.year),'annual-year','secondary','data-year="'+y.year+'"')).join('')||empty('Nessun anno','Configura prima un anno.'))+'</div>';
+  if(id.startsWith('year:')){
+    const y=Number(id.slice(5)), rows=items.filter(d=>d.year===y).map(d=>({d,v:annualScore(d)})).filter(x=>x.v!=null).sort((a,b)=>b.v-a.v);
+    const top=Math.max(1,...rows.map(x=>x.v));
+    return title('Classifica '+y,'Totale secondo i criteri salvati nella cena')+'<div class="stack">'+(rows.map(x=>'<button class="card-button" data-action="dinner" data-id="'+e(x.d.id)+'"><div class="row"><h3>'+e(x.d.restaurant_name)+'</h3><strong>'+e(fmt(x.v))+'</strong></div><div class="bar"><meter min="0" max="'+top+'" value="'+x.v+'"></meter></div></button>').join('')||empty('Nessun risultato','Nessuna cena conclusa.'))+'</div>';
+  }
   if(id==='ranking'){
     const vals=items.map(d=>({d,v:historicalScore(d)})).filter(x=>x.v!=null).sort((a,b)=>b.v-a.v);
     return title('Classifica storica','Punteggio medio dei tre criteri fondamentali, su 30')+'<div class="stack">'+(vals.length?vals.map((x,i)=>'<button class="card-button" data-action="dinner" data-id="'+e(x.d.id)+'"><div class="row"><h3>'+e(x.d.restaurant_name)+'</h3><strong>'+e(fmt(x.v))+'</strong></div><div class="bar"><span class="small muted">'+e(x.d.year)+'</span><meter min="0" max="30" value="'+x.v+'"></meter></div></button>').join(''):empty('Nessun risultato','Servono cene concluse con i tre criteri fondamentali.'))+'</div>';
@@ -161,15 +170,53 @@ function noteEditHtml(){
   return title(n?'Modifica nota':'Nuova nota')+'<form id="note-form" class="stack"><label class="field">Appunto<textarea name="text" required maxlength="20000" rows="8">'+e(n?.text||'')+'</textarea></label><label class="check"><input type="checkbox" name="discussed" '+(n?.discussed?'checked':'')+'> Proposta discussa</label><div id="form-msg"></div><button class="primary">Salva nota</button>'+(n?btn('Elimina nota','note-delete','danger','data-id="'+e(n.id)+'"'):'')+'</form>';
 }
 function settingsHtml(){
-  return title('Impostazioni')+'<div class="stack"><section class="card"><h3>Account</h3><p>'+e(S.me.display_name)+(S.me.is_admin?' · Amministratore':' · Partecipante')+'</p><p class="small muted">'+e(auth.session()?.user.email)+'</p>'+btn('Esci','logout','secondary')+'</section><section class="card"><h3>Regolamento</h3>'+(S.data.catalog.seasons.length?S.data.catalog.seasons.map(s=>btn(String(s.year),'rules','secondary','data-year="'+s.year+'"')).join(''):'<p class="hint">Ancora nessun regolamento.</p>')+'</section>'+(S.me.is_admin?'<section class="card"><h3>Amministrazione</h3><p class="hint">Configurazioni annuali</p>'+btn('＋ Configura nuovo anno','year-new')+S.data.catalog.seasons.map(s=>btn('Modifica '+s.year,'year-edit','secondary','data-year="'+s.year+'"')).join('')+'</section>':'')+'<section class="card"><h3>Sincronizzazione</h3><p class="hint">Ultimo aggiornamento: '+e(S.last?new Date(S.last).toLocaleString('it-IT'):'mai')+'</p>'+btn('Sincronizza ora','sync','secondary')+'</section><p class="small muted">Garçon '+CONFIG.version+' · Prima versione per le prove.</p></div>';
+  return title('Impostazioni')+'<div class="stack"><section class="card"><h3>Account</h3><p>'+e(S.me.display_name)+(S.me.is_admin?' · Amministratore':' · Partecipante')+'</p><p class="small muted">'+e(auth.session()?.user.email)+'</p>'+btn('Esci','logout','secondary')+'</section><section class="card"><h3>Regolamento</h3>'+(S.data.catalog.seasons.length?S.data.catalog.seasons.map(s=>btn(String(s.year),'rules','secondary','data-year="'+s.year+'"')).join(''):'<p class="hint">Ancora nessun regolamento.</p>')+'</section>'+(S.me.is_admin?'<section class="card"><h3>Amministrazione</h3><p class="hint">Utenti, criteri e regolamenti</p>'+btn('Gestisci partecipanti','members','secondary')+btn('Ristoranti inutilizzati','unused','secondary')+btn('＋ Configura nuovo anno','year-new')+S.data.catalog.seasons.map(s=>btn('Modifica '+s.year,'year-edit','secondary','data-year="'+s.year+'"')).join('')+'</section>':'')+'<section class="card"><h3>Sincronizzazione</h3><p class="hint">Ultimo aggiornamento: '+e(S.last?new Date(S.last).toLocaleString('it-IT'):'mai')+'</p>'+btn('Sincronizza ora','sync','secondary')+'</section><p class="small muted">Garçon '+CONFIG.version+' · Prima versione per le prove.</p></div>';
 }
 function rulesHtml(){
   const y=season(S.year);return title('Regolamento '+S.year)+'<section class="card"><p class="note-body">'+e(y?.rules||'Regolamento non ancora inserito.')+'</p><hr><h3>Criteri</h3>'+((y?.criteria||[]).map(c=>'<div class="row"><span>'+e(c.label)+'</span><strong>'+e(c.min)+'–'+e(c.max)+'</strong></div>').join(''))+'</section>';
 }
+function criterionRow(c){
+  const fixed=core.includes(c.key);
+  return '<div class="card criterion-row" data-criterion="'+e(c.key)+'"><div class="row"><strong>'+e(fixed?'Criterio storico':c.label)+'</strong>'+(fixed?'':btn('Rimuovi','remove-criterion','text-button'))+'</div>'+
+    field('Nome','<input class="cr-label" required maxlength="80" value="'+e(c.label)+'" '+(fixed?'readonly':'')+'>')+
+    field('Tipo','<select class="cr-type" '+(fixed?'disabled':'')+'>'+option('number','Numero',c.type==='number')+option('yesno','Sì / No',c.type==='yesno')+option('choice','Scelta intera',c.type==='choice')+'</select>')+
+    '<div class="form-row">'+field('Minimo','<input class="cr-min" type="number" min="0" max="10" step=".001" value="'+c.min+'" '+(fixed?'readonly':'')+'>')+field('Massimo','<input class="cr-max" type="number" min="0" max="10" step=".001" value="'+c.max+'" '+(fixed?'readonly':'')+'>')+'</div>'+
+    field('Decimali','<select class="cr-dec" '+(fixed?'disabled':'')+'>'+[0,1,2,3].map(x=>option(x,x,x===c.decimals)).join('')+'</select>')+
+    field('Calcolo','<select class="cr-agg">'+option('sum','Somma dei voti',c.aggregation==='sum')+option('mean','Media dei voti',c.aggregation==='mean')+option('threshold','Soglia con bonus',c.aggregation==='threshold')+'</select>')+
+    field('Peso / moltiplicatore','<input class="cr-weight" type="number" min="0" step=".001" value="'+(c.weight??1)+'" required>')+
+    '<div class="form-row cr-threshold" '+(c.aggregation==='threshold'?'':'hidden')+'>'+field('Soglia (somma)','<input class="cr-limit" type="number" min="0" step=".001" value="'+(c.threshold??2)+'">')+field('Bonus','<input class="cr-bonus" type="number" min="0" step=".001" value="'+(c.bonus??5)+'">')+'</div></div>';
+}
+function readCriteria(form){
+  return [...form.querySelectorAll('.criterion-row')].map(r=>{
+    const v=cl=>r.querySelector(cl).value,key=r.dataset.criterion,type=v('.cr-type'),fixed=core.includes(key);
+    const c={key,label:v('.cr-label').trim(),type,min:fixed?0:type==='yesno'?0:Number(v('.cr-min')),max:fixed?10:type==='yesno'?1:Number(v('.cr-max')),decimals:fixed?3:type==='number'?Number(v('.cr-dec')):0,aggregation:v('.cr-agg'),weight:Number(v('.cr-weight'))};
+    if(c.aggregation==='threshold'){c.threshold=Number(v('.cr-limit'));c.bonus=Number(v('.cr-bonus'));}
+    if(!c.label||!Number.isFinite(c.weight)||c.weight<0||c.min>c.max)throw new Error('Verifica i criteri della cena.');
+    if(type==='choice'&&(!Number.isInteger(c.min)||!Number.isInteger(c.max)))throw new Error('Le scelte devono essere intere.');
+    return c;
+  });
+}
 function yearHtml(){
-  const old=season(S.year), source=old||latestSeason(),year=old?.year||new Date().getFullYear();
+  const old=season(S.year),source=old||latestSeason(),year=old?.year||new Date().getFullYear();
   const ids=old?S.data.catalog.season_members.filter(x=>x.year===old.year).map(x=>x.member_id):S.data.catalog.members.filter(m=>m.enabled).map(m=>m.id);
-  return title(old?'Configurazione '+year:'Nuovo anno')+'<form id="year-form" class="spaced"><section class="card">'+field('Anno','<input name="year" type="number" required min="1900" max="2200" value="'+year+'" '+(old?'readonly':'')+'>')+field('Divisore del conto','<input name="split" type="number" min="1" value="'+(source?.default_split||4)+'" required>')+field('Temi (uno per riga)','<textarea name="themes" rows="5">'+e((source?.themes||[]).join('\n'))+'</textarea>')+field('Regolamento','<textarea name="rules" rows="5">'+e(source?.rules||'')+'</textarea>')+'</section><section class="card"><fieldset><legend>Partecipanti iscritti</legend>'+S.data.catalog.members.map(m=>'<label class="check"><input type="checkbox" name="member" value="'+e(m.id)+'" '+(ids.includes(m.id)?'checked':'')+'>'+e(m.display_name)+(m.enabled?'':' (disattivato)')+'</label>').join('')+'</fieldset></section><section class="card"><h3>Criteri – configurazione tecnica</h3><p class="hint">Bozza JSON modificabile. Per questa versione: valida soprattutto il flusso di voto; i calcoli annuali definitivi saranno confrontati con Excel.</p><textarea name="criteria" rows="12" aria-label="Criteri JSON">'+e(JSON.stringify(source?.criteria||DEFAULT_CRITERIA,null,2))+'</textarea><p class="hint">Le cene già registrate conservano i propri criteri. Non modifica automaticamente lo storico.</p></section><div id="form-msg"></div><button class="primary" type="submit">Salva configurazione</button></form>';
+  return title(old?'Configurazione '+year:'Nuovo anno')+'<form id="year-form" class="spaced"><section class="card">'+field('Anno','<input name="year" type="number" required min="1900" max="2200" value="'+year+'" '+(old?'readonly':'')+'>')+field('Divisore del conto','<input name="split" type="number" min="1" value="'+(source?.default_split||4)+'" required>')+field('Temi (uno per riga)','<textarea name="themes" rows="5">'+e((source?.themes||[]).join('\n'))+'</textarea>')+field('Regolamento','<textarea name="rules" rows="5">'+e(source?.rules||'')+'</textarea>')+'</section><section class="card"><fieldset><legend>Partecipanti iscritti</legend>'+S.data.catalog.members.map(m=>'<label class="check"><input type="checkbox" name="member" value="'+e(m.id)+'" '+(ids.includes(m.id)?'checked':'')+'>'+e(m.display_name)+(m.enabled?'':' (disattivato)')+'</label>').join('')+'</fieldset></section><h2>Criteri di voto</h2><div class="stack" id="criteria-list">'+(source?.criteria||DEFAULT_CRITERIA).map(criterionRow).join('')+'</div>'+btn('＋ Aggiungi criterio','add-criterion','secondary')+'<p class="hint">Le cene concluse mantengono le proprie regole. Puoi applicare esplicitamente pesi e aggregazioni già salvati.</p><div id="form-msg"></div><button class="primary" type="submit">Salva configurazione</button></form>'+(old?'<section class="card admin-section"><h3>Ricalcolo dello storico</h3><p class="hint">Applica i pesi e tipi di aggregazione salvati per i criteri esistenti alle cene concluse, senza modificare i voti.</p>'+btn('Ricalcola '+year,'recalculate','secondary','data-year="'+year+'"')+'</section>':'');
+}
+function adminMembersHtml(){
+  return title('Partecipanti','Associa un account Supabase a un profilo Garçon.')+'<div class="stack">'+S.memberList.map(m=>'<div class="card"><div class="row"><strong>'+e(m.display_name)+'</strong><span class="chip">'+(m.linked?'Collegato':'Da collegare')+'</span></div><p class="hint">'+(m.is_admin?'Amministratore':'Partecipante')+'</p></div>').join('')+'<form id="member-form" class="card"><h3>Collega account</h3><p class="hint">Crea prima l’account in Authentication → Users di Supabase. Non serve la password qui.</p>'+field('Profilo','<select name="member">'+option('','Nuovo partecipante')+S.memberList.filter(m=>!m.linked).map(m=>option(m.id,m.display_name)).join('')+'</select>')+field('Nome (solo nuovo partecipante)','<input name="name" maxlength="100">')+field('E-mail account Auth','<input name="email" type="email" required>')+'<div id="form-msg"></div><button class="primary">Collega profilo</button></form></div>';
+}
+function unusedHtml(){
+  const unused=S.data.catalog.restaurants.filter(r=>!S.data.dinners.some(d=>d.restaurant_id===r.id));
+  return title('Ristoranti inutilizzati')+'<div class="stack">'+(unused.map(r=>'<div class="card"><h3>'+e(r.name)+'</h3>'+btn('Elimina ristorante','delete-restaurant','danger','data-id="'+e(r.id)+'"')+'</div>').join('')||empty('Nessun ristorante inutilizzato','I locali con cene registrate non possono essere eliminati.'))+'</div>';
+}
+function editDinnerHtml(){
+  const d=dinner(S.id);if(!d)return title('Cena')+notice('Cena non trovata.');
+  const y=season(d.year),themes=[...new Set([...(y?.themes||[]),...(d.theme?[d.theme]:[])])];
+  return title('Modifica cena',d.restaurant_name)+'<form id="edit-dinner-form" class="stack"><section class="card">'+field('Ristorante','<select name="restaurant">'+S.data.catalog.restaurants.map(r=>option(r.id,r.name,r.id===d.restaurant_id)).join('')+'</select>')+field('Data','<input type="date" name="date" required value="'+e(d.dinner_date)+'">')+field('Tema',themes.length?'<select name="theme">'+option('','Non indicato')+themes.map(t=>option(t,t,t===d.theme)).join('')+'</select>':'<input name="theme" value="'+e(d.theme||'')+'">')+field('Chi guida','<select name="driver">'+option('','Non indicato')+(d.attendees||[]).map(a=>option(a.member_id,a.display_name,a.member_id===d.driver_id)).join('')+'</select>')+field('Costo a testa (€)','<input name="cost" inputmode="decimal" value="'+e(d.cost_per_person??'')+'">')+field('Divisore','<input name="split" type="number" min="1" required value="'+d.split_count+'">')+field('Motivazione','<textarea name="reason" '+(d.published_at?'required':'')+'></textarea>')+'</section><p class="hint">Se modifichi costo o divisore, il totale originale non viene più utilizzato.</p><div id="form-msg"></div><button class="primary">Salva modifica</button></form>';
+}
+function adminVoteHtml(){
+  const d=dinner(S.id),b=d?.published_ballots?.find(b=>b.member_id===S.year);
+  if(!d?.published_at||!b)return title('Correggi voto')+notice('Scheda non disponibile.');
+  return title('Correggi voto',memberName(b.member_id)+' · '+d.restaurant_name)+'<form id="admin-vote-form" class="stack"><section class="card">'+d.criteria.map(c=>'<div class="score-row"><strong>'+e(c.label)+'</strong><input name="score-'+e(c.key)+'" inputmode="decimal" value="'+e(b.scores[c.key]??'')+'" placeholder="'+c.min+' – '+c.max+'"><label class="nd"><input type="checkbox" name="nd-'+e(c.key)+'" '+(b.scores[c.key]==null?'checked':'')+'> N/D</label></div>').join('')+field('Motivazione','<textarea name="reason" required></textarea>')+'</section><div id="form-msg"></div><button class="primary">Conferma correzione</button></form>';
 }
 function render(){
   if(!S.ready){root.innerHTML='<main class="loading"><div class="wordmark">Garçon<span>.</span></div><p>Caricamento…</p></main>';return;}
@@ -180,7 +227,7 @@ function render(){
     case 'dinner':html=dinnerHtml(dinner(S.id));break;case 'vote':html=voteHtml(dinner(S.id));break;
     case 'archive':html=archiveHtml();break;case 'stats':html=statsHtml();break;case 'stat':html=statHtml(S.id);break;
     case 'notes':html=notesHtml();break;case 'note-edit':html=noteEditHtml();break;
-    case 'settings':html=settingsHtml();break;case 'rules':html=rulesHtml();break;case 'year':html=yearHtml();break;
+    case 'members':html=adminMembersHtml();break;case 'unused':html=unusedHtml();break;case 'edit-dinner':html=editDinnerHtml();break;case 'admin-vote':html=adminVoteHtml();break;case 'settings':html=settingsHtml();break;case 'rules':html=rulesHtml();break;case 'year':html=yearHtml();break;
     default:root.innerHTML='<main class="shell">'+homeHtml()+'</main>';return;
   }
   root.innerHTML='<main class="shell">'+html+footer()+'</main>';
@@ -193,6 +240,17 @@ function collectDraft(form){
   S.drafts[d.id]=out;return out;
 }
 async function submitForm(form){
+  if(form.id==='recover-form'){
+    await auth.recover(formValue(form,'email').trim(),new URL('./',location.href).href);
+    formMsg(form,'Se l’indirizzo è autorizzato e il servizio e-mail è configurato, riceverai un link.',false);return;
+  }
+  if(form.id==='reset-form'){
+    const pw=formValue(form,'password');
+    if(pw!==formValue(form,'confirm'))throw new Error('Le password non coincidono.');
+    if(!S.recoveryToken)throw new Error('Link di recupero assente o scaduto.');
+    await auth.setRecoveredPassword(pw,S.recoveryToken);
+    S.recoveryToken=null;S.loginMode='login';auth.clear();S.me=null;S.error='';render();alert('Password aggiornata. Accedi con quella nuova.');return;
+  }
   if(form.id==='login-form'){
     await auth.login(formValue(form,'email').trim(),formValue(form,'password'));
     try{await loadLocal();S.me=await rpc('garcon_me');await remember();}catch(err){auth.clear();S.me=null;throw err;}
@@ -227,12 +285,28 @@ async function submitForm(form){
     const n={id:existing?.id||crypto.randomUUID(),created_at:existing?.created_at||new Date().toISOString(),text,discussed:form.elements.discussed.checked};
     S.notes=[n,...S.notes.filter(x=>x.id!==n.id)];await db.put(key('notes'),S.notes);nav('notes');return;
   }
+  if(form.id==='member-form'){
+    await rpc('garcon_admin_link_account',{p_email:formValue(form,'email').trim(),p_name:formValue(form,'name').trim(),p_member_id:formValue(form,'member')||null});
+    S.memberList=await rpc('garcon_admin_member_list');render();await sync();return;
+  }
+  if(form.id==='edit-dinner-form'){
+    const d=dinner(S.id);const cost=money(formValue(form,'cost'));
+    const updated=await rpc('garcon_update_dinner',{p_id:d.id,p_restaurant_id:formValue(form,'restaurant'),p_date:formValue(form,'date'),p_theme:formValue(form,'theme')||null,p_driver_id:formValue(form,'driver')||null,p_cost_per_person:cost,p_cost_total:cost===d.cost_per_person&&Number(formValue(form,'split'))===d.split_count?d.cost_total:null,p_split_count:Number(formValue(form,'split')),p_expected_revision:d.revision,p_reason:formValue(form,'reason')||null});
+    replaceDinner(updated);await remember();nav('dinner',d.id);await sync();return;
+  }
+  if(form.id==='admin-vote-form'){
+    const d=dinner(S.id),b=d.published_ballots.find(b=>b.member_id===S.year),scores={};
+    for(const c of d.criteria)scores[c.key]=parseScore(formValue(form,'score-'+c.key),c,form.elements['nd-'+c.key].checked);
+    if(!confirm('Correggere definitivamente questa scheda già pubblicata?'))return;
+    const updated=await rpc('garcon_admin_correct_ballot',{p_dinner_id:d.id,p_member_id:b.member_id,p_scores:scores,p_reason:formValue(form,'reason'),p_expected_revision:b.revision});
+    replaceDinner(updated);await remember();nav('dinner',d.id);await sync();return;
+  }
   if(form.id==='year-form'){
     if(!navigator.onLine)throw new Error('Per salvare le impostazioni serve Internet.');
     const old=season(S.year),y=Number(formValue(form,'year')),split=Number(formValue(form,'split'));
     if(!old&&season(y))throw new Error('Anno già presente: aprilo da Impostazioni.');
     const members=new FormData(form).getAll('member');if(!members.length)throw new Error('Seleziona almeno un partecipante.');
-    let criteria;try{criteria=JSON.parse(formValue(form,'criteria'));}catch{throw new Error('JSON criteri non valido.');}
+    const criteria=readCriteria(form);
     const themes=[...new Set(formValue(form,'themes').split('\n').map(x=>x.trim()).filter(Boolean))];
     if(old&&!confirm('Salvare le nuove impostazioni dell’anno? Le cene già registrate non saranno ricalcolate.'))return;
     await rpc('garcon_admin_save_season',{p_year:y,p_rules:formValue(form,'rules'),p_themes:themes,p_criteria:criteria,p_members:members,p_default_split:split,p_expected_revision:old?.revision||0});
@@ -251,6 +325,7 @@ root.addEventListener('input',ev=>{
   if(form){collectDraft(form);saveDrafts().catch(err=>formMsg(form,'Bozza non salvata: '+err.message));}
 });
 root.addEventListener('change',ev=>{
+  if(ev.target.classList.contains('cr-agg')){const box=ev.target.closest('.criterion-row').querySelector('.cr-threshold');box.hidden=ev.target.value!=='threshold';}
   const form=ev.target.closest('#vote-form');
   if(form&&ev.target.name?.startsWith('nd-')){
     const input=form.elements['score-'+ev.target.name.slice(3)];if(input)input.disabled=ev.target.checked;
@@ -261,6 +336,8 @@ root.addEventListener('click',async ev=>{
   const b=ev.target.closest('button[data-action]');if(!b||b.disabled)return;
   const {action,page,id,year}=b.dataset;
   try{
+    if(action==='recover-mode'){S.loginMode='recover';S.error='';render();return;}
+    if(action==='login-mode'){S.loginMode='login';S.recoveryToken=null;S.error='';render();return;}
     if(action==='nav'){nav(page);return;}
     if(action==='sync'){await sync({manual:true});return;}
     if(action==='dinner'){nav('dinner',id);return;}
@@ -270,6 +347,32 @@ root.addEventListener('click',async ev=>{
     if(action==='save-draft'){const f=document.querySelector('#vote-form');collectDraft(f);await saveDrafts();nav('dinner',S.id);return;}
     if(action==='cancel-pending'){if(S.syncing)throw new Error('Attendi la fine della sincronizzazione.');if(confirm('Annullare il voto in attesa? La bozza resta sul telefono.')){delete S.pending[id];await savePending();nav('dinner',id);}return;}
     if(action==='stat'){nav('stat',id);return;}
+    if(action==='annual-year'){nav('stat','year:'+year);return;}
+    if(action==='members'){S.memberList=await rpc('garcon_admin_member_list');nav('members');return;}
+    if(action==='unused'){nav('unused');return;}
+    if(action==='edit-dinner'){nav('edit-dinner',id);return;}
+    if(action==='admin-vote'){nav('admin-vote',id,b.dataset.member);return;}
+    if(action==='delete-dinner'){
+      const d=dinner(id),reason=prompt('Motivo dell’eliminazione di '+d.restaurant_name+'?');
+      if(!reason?.trim()||!confirm('Eliminare la cena e tutti i suoi voti?'))return;
+      await rpc('garcon_admin_delete_dinner',{p_id:id,p_expected_revision:d.revision,p_reason:reason.trim()});
+      S.data.dinners=S.data.dinners.filter(x=>x.id!==id);delete S.pending[id];delete S.drafts[id];await Promise.all([remember(),savePending(),saveDrafts()]);nav('after');await sync();return;
+    }
+    if(action==='delete-restaurant'){
+      const r=S.data.catalog.restaurants.find(r=>r.id===id);
+      if(!confirm('Eliminare definitivamente '+r.name+'?'))return;
+      await rpc('garcon_admin_delete_unused_restaurant',{p_id:id,p_reason:'Eliminazione locale inutilizzato'});
+      S.data.catalog.restaurants=S.data.catalog.restaurants.filter(r=>r.id!==id);await remember();nav('unused');await sync();return;
+    }
+    if(action==='recalculate'){
+      const reason=prompt('Motivazione del ricalcolo?');if(!reason?.trim()||!confirm('Applicare le regole salvate alle cene concluse del '+year+'?'))return;
+      const n=await rpc('garcon_admin_apply_weights',{p_year:Number(year),p_reason:reason.trim()});alert(n+' cene aggiornate.');await sync();return;
+    }
+    if(action==='add-criterion'){
+      document.querySelector('#criteria-list').insertAdjacentHTML('beforeend',criterionRow({key:'c_'+crypto.randomUUID().replaceAll('-','').slice(0,20),label:'Nuovo criterio',type:'number',min:0,max:10,decimals:3,aggregation:'sum',weight:1}));return;
+    }
+    if(action==='remove-criterion'){b.closest('.criterion-row').remove();return;}
+
     if(action==='note-new'){nav('note-edit');return;}
     if(action==='note-edit'){nav('note-edit',id);return;}
     if(action==='note-delete'){if(confirm('Eliminare definitivamente questa nota personale?')){S.notes=S.notes.filter(n=>n.id!==id);await db.put(key('notes'),S.notes);nav('notes');}return;}
@@ -290,6 +393,13 @@ setInterval(()=>{if(!document.hidden&&['home','after','dinner','archive'].includ
 window.addEventListener('storage',ev=>{if(!ev.key?.startsWith('garcon.session.v1:'))return;let other=null;try{other=JSON.parse(ev.newValue||'null')}catch{};if(other?.user?.id!==auth.session()?.user?.id)location.reload();});
 async function init(){
   try{
+    // Il token recovery arriva nel frammento URL, mai nello storage locale.
+    const frag=new URLSearchParams(location.hash.slice(1));
+    if(frag.get('type')==='recovery'&&frag.get('access_token')){
+      S.recoveryToken=frag.get('access_token');history.replaceState(null,'',location.pathname+location.search);auth.clear();S.me=null;S.ready=true;render();return;
+    }
+    if(frag.has('error')){history.replaceState(null,'',location.pathname+location.search);S.error='Link di recupero scaduto o non valido.';}
+
     if('serviceWorker' in navigator){navigator.serviceWorker.register('./sw.js').catch(()=>{});}
     if(auth.session())await loadLocal();
     S.ready=true;render();
