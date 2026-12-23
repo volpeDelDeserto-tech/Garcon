@@ -27,9 +27,9 @@ jobs:
           npx cap sync android
           python3 scripts/configure-android.py
       - name: SDK Android
-        run: |
-          (yes || true) | sdkmanager --licenses >/dev/null
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
       - name: Compila release
         working-directory: android
         run: ./gradlew assembleRelease --no-daemon
