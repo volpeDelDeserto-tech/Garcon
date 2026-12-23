@@ -1,58 +1,46 @@
-# Garçon – v0.3.0
-Migrazione incrementale dal backend Supabase 0.1.
+# Garçon 0.4
+
+App privata per il gruppo di amici: GitHub Pages (iPhone e browser) e APK Android.
+Supabase contiene i dati; questi file non contengono lo storico o le credenziali
+amministrative. La chiave pubblicabile non dà accesso ai dati senza login.
 
 ## Aggiornamento
-Eseguire prima 05_migrazione_0_3.sql e, se si vuole importare lo storico,
-06_import_storico_PRIVATO.sql, contenuti nello ZIP separato PRIVATE.
-Non caricare questi SQL o i dati Excel su GitHub.
-Poi caricare nella radice di https://github.com/volpeDelDeserto-tech/Garcon
-tutto il contenuto di questa cartella (sostituendo i file omonimi).
-Confermare il commit su main e attendere GitHub Pages.
-Aprire l'indirizzo già funzionante, ricaricare: la versione deve essere 0.3.0.
-I file statici non richiedono npm o compilazione.
 
-## Funzioni 0.3
-- Gestione amministrativa dei partecipanti: riutilizzare i profili storici.
-  Crea prima l'account Auth dal pannello Supabase, poi Impostazioni >
-  Gestisci partecipanti e seleziona il profilo non collegato. Per un nuovo
-  membro seleziona Nuovo partecipante. L'API respinge nomi duplicati.
-  Password non richiesta; nessuna chiave amministrativa nel client.
-- Configurazione annuale grafica di nome, tipo, intervallo, decimali,
-  aggregazione (somma/media/soglia), peso, soglia e bonus.
-- Classifica annuale, storico normalizzato su 30, spese, visite.
-  Lo storico importato incompleto resta in attesa e fuori classifica.
-- Modifica metadati cena da organizzatore prima della conclusione,
-  amministratore anche dopo; correzione di una scheda pubblicata con motivo
-  e revisione; eliminazione cena con conferma e motivo (irreversibile dall'app).
-  Le correzioni dopo pubblicazione sono tracciate in database.
-  Il ristorante utilizzato non può essere eliminato; si possono rimuovere
-  quelli senza cene da Impostazioni > Ristoranti inutilizzati.
-- Ricalcola: applica aggregazioni e pesi già salvati ai criteri con la
-  stessa chiave delle cene concluse. Non aggiunge voti inesistenti,
-  non modifica chi ha votato, non cambia intervalli storici.
-- Recupero password: UI implementata. Richiede configurazione Auth
-  URL e un servizio email abilitato.
+1. Eseguire prima la migrazione SQL 07 della versione 0.4 su Supabase.
+2. Estrarre lo ZIP PWA_ANDROID e caricare i suoi file e cartelle nella radice
+   del repository Garcon, sovrascrivendo le versioni precedenti.
+   Includere .github/workflows/android-apk.yml, .nojekyll, .gitignore e scripts/.
+   Se il trascinamento nel browser non carica .github, creare il file con
+   Add file > Create new file, nome .github/workflows/android-apk.yml,
+   e incollare il contenuto dello stesso file presente nello ZIP.
+3. Attendere il deploy GitHub Pages e riaprire la PWA. Controllare la versione
+   nelle Impostazioni (0.4.0). Se compare 0.3.0 chiudere e riaprire la PWA online.
 
-## Recupero password
-In Supabase Authentication > URL Configuration impostare Site URL
-e aggiungere alle Redirect URLs l'indirizzo esatto della PWA:
-https://volpedeldeserto-tech.github.io/Garcon/
-La funzione usa il flusso di recupero via e-mail di Supabase.
-In assenza di SMTP personalizzato, il servizio email predefinito Supabase
-è limitato agli indirizzi dei membri del team Supabase. Non aggiungere
-gli amici come amministratori del progetto per aggirarlo. Per ora provare
-soltanto sul proprio indirizzo autorizzato; agli altri account il recupero
-può richiedere un SMTP configurato. Non è stato attivato alcun servizio
-a pagamento. La pagina non conserva il token ricevuto nell'URL.
+## Prima generazione dell'APK
+Seguire il LEGGIMI dell'archivio di firma PRIVATO. Non caricare mai la chiave
+o la password nel repository. Impostare i due repository secrets.
+GitHub: Actions > Genera APK Android > Run workflow > Run workflow.
+Quando il job termina con esito positivo, aprirlo e scaricare l'artefatto
+Garcon_0_4_APK. Estrarlo: contiene Garcon_0_4.apk firmato.
+Trasferire il solo APK agli amici Android. Android potrebbe chiedere di
+autorizzare l'installazione da browser o file manager.
+Per gli aggiornamenti mantenere sempre stesso appId e stessa firma. Il
+versionCode cresce con il numero di esecuzione del workflow.
+Il progetto nativo incorpora i file dell'app: non è un semplice link al sito.
+La prima autenticazione e la sincronizzazione richiedono una connessione.
+Su iPhone resta valido l'indirizzo GitHub Pages già utilizzato.
 
-## Test e limiti
-npm test esegue test unitari dominio e API simulate. Nessun segreto,
-nessun dato storico incluso. Per vedere l'app su PC senza pubblicarla:
-python -m http.server 8080, visitare http://localhost:8080/.
-Non aprire index.html con doppio clic.
-La migrazione SQL e la PWA aggiornata devono ancora essere verificate
-sul server e nei browser reali. Funzionamento base 0.2 verificato da Andrea.
-Non ancora inclusi: APK nativo, export Excel/JSON e backup, importatore
-Excel generico, correzione del nome organizzatore/presenze dopo invio,
-statistiche complete e automazioni GitHub Actions. Note locali e voti in
-coda continuano a usare lo storage specifico dell'account.
+## Funzioni
+- Archivio con filtri per anno, organizzatore, tema, costo e punteggio storico.
+- Statistiche: classifiche, spese, medie per persona e criterio, presenze,
+  chi guida, chi organizza, costo annuale, rapporto punti/euro.
+- Esporta Excel (.xlsx): tabelle Cene, Voti, Criteri. Solo cene concluse.
+- Backup JSON riservato all'admin. Sincronizzare prima di esportare.
+  Il ripristino è additivo, non sostituisce le cene già presenti.
+  Non è un dump completo del database: include solo cene pubblicate e catalogo;
+  niente login, cene aperte, voti in attesa, audit, note personali.
+- Nessuna notifica.
+
+## Test
+`npm test`: test logica, autenticazione simulata, archivio, Excel e backup.
+Compilazione Android eseguita da Actions; verificare l'APK su un telefono.

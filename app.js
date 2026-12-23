@@ -1,11 +1,13 @@
 import {auth,rpc,ApiError} from './api.js';
 import * as db from './store.js';
 import {CONFIG} from './config.js';
+import {makeBackup,publishedWorkbook,saveFile} from './export.js';
+import {filterArchive,additionalStats} from './stats.js';
 import {DEFAULT_CRITERIA,core,parseScore,money,euro,fmt,mean,safeSnapshot,historicalScore,criterionMean,annualScore,localDate} from './domain.js';
 
 const root=document.querySelector('#app');
 const blank=()=>({catalog:{members:[],seasons:[],season_members:[],restaurants:[]},dinners:[]});
-const S={page:'home',id:null,year:null,me:null,data:blank(),drafts:{},pending:{},notes:[],syncing:false,last:null,error:'',ready:false,memberList:[],recoveryToken:null,loginMode:'login'};
+const S={page:'home',id:null,year:null,me:null,data:blank(),drafts:{},pending:{},notes:[],syncing:false,last:null,error:'',ready:false,memberList:[],recoveryToken:null,loginMode:'login',archiveFilter:{}};
 const esc=v=>String(v??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
 const e=esc;
 const key=kind=>'user:'+auth.session()?.user.id+':'+kind;
@@ -29,7 +31,7 @@ function remember(){return Promise.all([db.put(key('profile'),S.me),db.put(key('
 function saveDrafts(){return db.put(key('drafts'),S.drafts);}
 function savePending(){return db.put(key('pending'),S.pending);}
 function replaceDinner(d){const index=S.data.dinners.findIndex(x=>x.id===d.id);if(!d.published_at)d.published_ballots=[];if(index<0)S.data.dinners.unshift(d);else S.data.dinners[index]=d;}
-function safeRender(){if(!S.me||!['vote','create','year','note-edit','admin-vote','edit-dinner','members'].includes(S.page))render();else{const el=document.querySelector('#sync-status');if(el)el.textContent=statusText();}}
+function safeRender(){if(!S.me||!['archive','vote','create','year','note-edit','admin-vote','edit-dinner','members'].includes(S.page))render();else{const el=document.querySelector('#sync-status');if(el)el.textContent=statusText();if(S.page==='archive'){const box=document.querySelector('#archive-results');if(box)box.innerHTML=archiveRows();}}}
 async function loadLocal(){
   const [profile,cache,drafts,pending,notes]=await Promise.all(['profile','snapshot','drafts','pending','notes'].map(x=>db.get(key(x))));
   S.me=profile||null;S.data=cache?.data?safeSnapshot(cache.data):blank();S.last=cache?.last||null;S.drafts=drafts||{};S.pending=pending||{};S.notes=Array.isArray(notes)?notes:[];
@@ -135,13 +137,18 @@ function voteHtml(d){
     return '<div class="score-row"><div class="value-label"><strong>'+e(c.label)+'</strong><span class="small muted">'+(core.includes(c.key)?'Criterio storico':c.min+'–'+c.max)+'</span></div>'+control+'<label class="nd"><input type="checkbox" name="nd-'+e(c.key)+'" '+(item.nd?'checked':'')+'> Non applicabile (N/D)</label></div>';
   }).join('')+'</section><p class="hint">Zero è un voto valido. N/D non entra nelle medie. La bozza resta solo su questo telefono fino a Condividi.</p><div id="form-msg"></div><button type="submit" class="primary">Condividi</button>'+btn('Salva bozza e torna','save-draft','secondary')+'</form>';
 }
+function archiveRows(){
+  const items=filterArchive(S.data.dinners,S.archiveFilter);
+  return '<p class="small muted">'+items.length+' cene trovate</p>'+(items.map(d=>dinnerCard(d)).join('')||empty('Nessuna cena trovata','Modifica i filtri di ricerca.'));
+}
 function archiveHtml(){
-  const items=S.data.dinners.filter(d=>d.published_at).sort((a,b)=>b.dinner_date.localeCompare(a.dinner_date));
-  return title('Archivio','Le cene concluse')+'<div class="stack"><input id="archive-search" placeholder="Cerca ristorante, tema o anno" type="search" aria-label="Cerca nell’archivio">'+(items.length?items.map(d=>'<div class="archive-item" data-search="'+e((d.restaurant_name+' '+(d.theme||'')+' '+d.year).toLowerCase())+'">'+dinnerCard(d)+'</div>').join(''):empty('Nessuna cena archiviata','Lo storico Excel sarà importato in una versione successiva.'))+'</div>';
+  const f=S.archiveFilter,items=S.data.dinners.filter(d=>d.published_at),themes=[...new Set(items.map(d=>d.theme).filter(Boolean))].sort();
+  const select=(name,label,opts)=>field(label,'<select data-filter="'+name+'">'+option('','Tutti',!f[name])+opts.map(([v,t])=>option(v,t,String(v)===String(f[name]))).join('')+'</select>');
+  return title('Archivio','Le cene concluse')+'<div class="stack"><input data-filter="q" value="'+e(f.q||'')+'" placeholder="Cerca ristorante, tema o anno" type="search" aria-label="Cerca nell’archivio"><details class="card" '+(Object.keys(f).some(k=>k!=='q'&&f[k])?'open':'')+'><summary>Filtri e ordinamento</summary><div class="stack">'+select('year','Anno',S.data.catalog.seasons.map(y=>[y.year,y.year]))+select('organizer','Scelto da',S.data.catalog.members.map(m=>[m.id,m.display_name]))+select('theme','Tema',themes.map(t=>[t,t]))+['minCost','maxCost','minScore'].map((k,i)=>field(['Costo minimo (€)','Costo massimo (€)','Punteggio storico minimo / 30'][i],'<input data-filter="'+k+'" type="number" min="0" '+(i===2?'max="30"':'')+' step="0.01" value="'+e(f[k]??'')+'">')).join('')+field('Ordina per','<select data-filter="order">'+[['','Data (più recenti)'],['score','Punteggio storico'],['cost','Costo crescente']].map(([v,t])=>option(v,t,(f.order||'')===v)).join('')+'</select>')+btn('Azzera filtri','clear-filters','secondary')+'</div></details><div class="stack" id="archive-results">'+archiveRows()+'</div></div>';
 }
 function statsHtml(){
   const items=S.data.dinners.filter(d=>d.published_at);const withCost=items.filter(d=>d.cost_per_person!=null);
-  return title('Statistiche','Seleziona cosa consultare.')+'<div class="stack">'+[['annual','Classifica annuale','Tutti i criteri dell’anno'],['ranking','Classifica storica','Menù, location e conto'],['spese','Spese','Costo a persona'],['anni','Cene per anno','Numero di visite']].map(([id,t,s])=>'<button class="card-button" data-action="stat" data-id="'+id+'"><div class="row"><h3>'+t+'</h3><span class="arrow">›</span></div><p class="hint">'+s+'</p></button>').join('')+(!items.length?notice('Nessuna cena conclusa da analizzare.'):notice(items.length+' cene concluse · '+withCost.length+' con costo registrato'))+'</div>';
+  return title('Statistiche','Seleziona cosa consultare.')+'<div class="stack">'+[['annual','Classifica annuale','Tutti i criteri dell’anno'],['ranking','Classifica storica','Menù, location e conto'],['spese','Spese','Costo a persona'],['anni','Cene per anno','Numero di visite'],['voters','Voti medi per partecipante','Menù, location e conto'],['criteria','Medie per criterio','Confronto per scala di voto'],['drivers','Chi guida di più','Numero di volte'],['attendance','Presenze','Cene concluse a cui si è partecipato'],['organizers','Chi ha scelto più ristoranti','Numero di cene organizzate'],['year-cost','Costo medio per anno','Spesa pro capite'],['value','Qualità / prezzo','Punti storici per euro']].map(([id,t,s])=>'<button class="card-button" data-action="stat" data-id="'+id+'"><div class="row"><h3>'+t+'</h3><span class="arrow">›</span></div><p class="hint">'+s+'</p></button>').join('')+(!items.length?notice('Nessuna cena conclusa da analizzare.'):notice(items.length+' cene concluse · '+withCost.length+' con costo registrato'))+'</div>';
 }
 function statHtml(id){
   const items=S.data.dinners.filter(d=>d.published_at);
@@ -159,6 +166,11 @@ function statHtml(id){
     const costs=items.map(d=>d.cost_per_person).filter(x=>x!=null);
     return title('Spese')+'<div class="stack">'+(costs.length?'<div class="card"><div class="eyebrow">Spesa media a persona</div><div class="count">'+e(euro(mean(costs)))+'</div><hr><div class="row"><span>Totale delle cene registrate</span><strong>'+e(euro(costs.reduce((a,b)=>a+b,0)))+'</strong></div></div>'+items.filter(d=>d.cost_per_person!=null).map(d=>'<div class="card"><div class="row"><span>'+e(d.restaurant_name)+'</span><strong>'+e(euro(d.cost_per_person))+'</strong></div><span class="small muted">'+e(date(d.dinner_date))+'</span></div>').join(''):empty('Nessun costo disponibile','I costi non presenti vengono esclusi.'))+'</div>';
   }
+  const extra={voters:['Voti medi per partecipante','Media di tutti i voti individuali dei tre criteri base (N/D esclusi).'],criteria:['Medie per criterio','Media delle medie delle cene. Le scale differenti restano separate.'],drivers:['Chi guida di più','Solo cene concluse.'],attendance:['Presenze','Solo cene concluse.'],organizers:['Cene organizzate','Solo cene concluse.'], 'year-cost':['Costo medio per anno','Solo cene con costo registrato.'],value:['Qualità / prezzo','Punteggio storico su 30 diviso per il costo a persona (maggiore è meglio).']};
+  if(extra[id]){
+    const rows=additionalStats(S.data,id),max=Math.max(1,...rows.map(r=>r.max??r.value));
+    return title(...extra[id])+'<div class="stack">'+(rows.map(r=>'<section class="card"><div class="row"><h3>'+e(r.label)+'</h3><strong>'+e(id==='year-cost'?euro(r.value):fmt(r.value))+'</strong></div>'+(r.detail?'<p class="hint">'+e(r.detail)+'</p>':'')+'<div class="bar"><meter min="0" max="'+(r.max||max)+'" value="'+r.value+'"></meter></div>'+(r.id?btn('Apri cena','dinner','secondary','data-id="'+e(r.id)+'"'):'')+'</section>').join('')||empty('Nessun dato','Non ci sono dati sufficienti.'))+'</div>';
+  }
   const years=[...new Set(items.map(d=>d.year))].sort((a,b)=>b-a),counts=years.map(y=>items.filter(d=>d.year===y).length);
   return title('Cene per anno')+'<div class="stack">'+(years.length?years.map((y,i)=>'<div class="card"><div class="row"><h3>'+y+'</h3><strong>'+counts[i]+'</strong></div><div class="bar"><meter min="0" max="'+Math.max(...counts)+'" value="'+counts[i]+'"></meter></div></div>').join(''):empty('Nessuna cena','Lo storico è ancora vuoto.'))+'</div>';
 }
@@ -170,7 +182,7 @@ function noteEditHtml(){
   return title(n?'Modifica nota':'Nuova nota')+'<form id="note-form" class="stack"><label class="field">Appunto<textarea name="text" required maxlength="20000" rows="8">'+e(n?.text||'')+'</textarea></label><label class="check"><input type="checkbox" name="discussed" '+(n?.discussed?'checked':'')+'> Proposta discussa</label><div id="form-msg"></div><button class="primary">Salva nota</button>'+(n?btn('Elimina nota','note-delete','danger','data-id="'+e(n.id)+'"'):'')+'</form>';
 }
 function settingsHtml(){
-  return title('Impostazioni')+'<div class="stack"><section class="card"><h3>Account</h3><p>'+e(S.me.display_name)+(S.me.is_admin?' · Amministratore':' · Partecipante')+'</p><p class="small muted">'+e(auth.session()?.user.email)+'</p>'+btn('Esci','logout','secondary')+'</section><section class="card"><h3>Regolamento</h3>'+(S.data.catalog.seasons.length?S.data.catalog.seasons.map(s=>btn(String(s.year),'rules','secondary','data-year="'+s.year+'"')).join(''):'<p class="hint">Ancora nessun regolamento.</p>')+'</section>'+(S.me.is_admin?'<section class="card"><h3>Amministrazione</h3><p class="hint">Utenti, criteri e regolamenti</p>'+btn('Gestisci partecipanti','members','secondary')+btn('Ristoranti inutilizzati','unused','secondary')+btn('＋ Configura nuovo anno','year-new')+S.data.catalog.seasons.map(s=>btn('Modifica '+s.year,'year-edit','secondary','data-year="'+s.year+'"')).join('')+'</section>':'')+'<section class="card"><h3>Sincronizzazione</h3><p class="hint">Ultimo aggiornamento: '+e(S.last?new Date(S.last).toLocaleString('it-IT'):'mai')+'</p>'+btn('Sincronizza ora','sync','secondary')+'</section><p class="small muted">Garçon '+CONFIG.version+' · Prima versione per le prove.</p></div>';
+  return title('Impostazioni')+'<div class="stack"><section class="card"><h3>Account</h3><p>'+e(S.me.display_name)+(S.me.is_admin?' · Amministratore':' · Partecipante')+'</p><p class="small muted">'+e(auth.session()?.user.email)+'</p>'+btn('Esci','logout','secondary')+'</section><section class="card"><h3>Regolamento</h3>'+(S.data.catalog.seasons.length?S.data.catalog.seasons.map(s=>btn(String(s.year),'rules','secondary','data-year="'+s.year+'"')).join(''):'<p class="hint">Ancora nessun regolamento.</p>')+'</section>'+(S.me.is_admin?'<section class="card"><h3>Amministrazione</h3><p class="hint">Utenti, criteri e regolamenti</p>'+btn('Gestisci partecipanti','members','secondary')+btn('Ristoranti inutilizzati','unused','secondary')+btn('＋ Configura nuovo anno','year-new')+S.data.catalog.seasons.map(s=>btn('Modifica '+s.year,'year-edit','secondary','data-year="'+s.year+'"')).join('')+'</section>':'')+'<section class="card"><h3>Sincronizzazione</h3><p class="hint">Ultimo aggiornamento: '+e(S.last?new Date(S.last).toLocaleString('it-IT'):'mai')+'</p>'+btn('Sincronizza ora','sync','secondary')+'</section><section class="card"><h3>Esportazione</h3><p class="hint">Solo cene concluse; nessuna nota personale o voto in attesa.</p>'+btn('Esporta Excel (.xlsx)','excel','secondary')+(S.me.is_admin?btn('Backup JSON','backup','secondary')+btn('Ripristina da backup','restore','secondary')+'<input type="file" id="restore-file" accept=".json,application/json" hidden>':'')+'</section><p class="small muted">Garçon '+CONFIG.version+'</p></div>';
 }
 function rulesHtml(){
   const y=season(S.year);return title('Regolamento '+S.year)+'<section class="card"><p class="note-body">'+e(y?.rules||'Regolamento non ancora inserito.')+'</p><hr><h3>Criteri</h3>'+((y?.criteria||[]).map(c=>'<div class="row"><span>'+e(c.label)+'</span><strong>'+e(c.min)+'–'+e(c.max)+'</strong></div>').join(''))+'</section>';
@@ -241,7 +253,7 @@ function collectDraft(form){
 }
 async function submitForm(form){
   if(form.id==='recover-form'){
-    await auth.recover(formValue(form,'email').trim(),new URL('./',location.href).href);
+    await auth.recover(formValue(form,'email').trim(),globalThis.Capacitor?.isNativePlatform?.()?'https://volpedeldeserto-tech.github.io/Garcon/':new URL('./',location.href).href);
     formMsg(form,'Se l’indirizzo è autorizzato e il servizio e-mail è configurato, riceverai un link.',false);return;
   }
   if(form.id==='reset-form'){
@@ -320,11 +332,26 @@ root.addEventListener('submit',async ev=>{
   finally{delete form.dataset.busy;if(submit)submit.disabled=false;}
 });
 root.addEventListener('input',ev=>{
-  if(ev.target.id==='archive-search'){const q=ev.target.value.toLowerCase();root.querySelectorAll('.archive-item').forEach(el=>el.hidden=!el.dataset.search.includes(q));}
+  if(ev.target.dataset.filter){S.archiveFilter[ev.target.dataset.filter]=ev.target.value;const box=document.querySelector('#archive-results');if(box)box.innerHTML=archiveRows();}
   const form=ev.target.closest('#vote-form');
   if(form){collectDraft(form);saveDrafts().catch(err=>formMsg(form,'Bozza non salvata: '+err.message));}
 });
-root.addEventListener('change',ev=>{
+root.addEventListener('change',async ev=>{
+  if(ev.target.id==='restore-file'){
+    const file=ev.target.files?.[0];ev.target.value='';
+    if(!file||!S.me?.is_admin)return;
+    try{
+      if(file.size>10000000)throw new Error('File troppo grande.');
+      const backup=JSON.parse(await file.text());
+      if(backup.format!=='garcon-backup-v1'||!Array.isArray(backup.dinners)||!backup.catalog)throw new Error('Backup non riconosciuto.');
+      if(!confirm('Ripristinare '+backup.dinners.length+' cene pubblicate? Le cene già presenti non vengono sovrascritte.'))return;
+      const r=await rpc('garcon_admin_restore_backup',{p_backup:backup});
+      alert('Ripristino concluso: '+r.dinners_added+' cene aggiunte, '+r.dinners_skipped+' già presenti.');await sync();
+    }catch(error){alert(error.message||'Ripristino non riuscito.');}
+    return;
+  }
+  if(ev.target.dataset.filter){S.archiveFilter[ev.target.dataset.filter]=ev.target.value;const box=document.querySelector('#archive-results');if(box)box.innerHTML=archiveRows();}
+
   if(ev.target.classList.contains('cr-agg')){const box=ev.target.closest('.criterion-row').querySelector('.cr-threshold');box.hidden=ev.target.value!=='threshold';}
   const form=ev.target.closest('#vote-form');
   if(form&&ev.target.name?.startsWith('nd-')){
@@ -339,6 +366,19 @@ root.addEventListener('click',async ev=>{
     if(action==='recover-mode'){S.loginMode='recover';S.error='';render();return;}
     if(action==='login-mode'){S.loginMode='login';S.recoveryToken=null;S.error='';render();return;}
     if(action==='nav'){nav(page);return;}
+    if(action==='clear-filters'){S.archiveFilter={};render();return;}
+    if(action==='excel'||action==='backup'){
+      if(action==='backup'&&!S.me?.is_admin)throw new Error('Operazione riservata all’amministratore.');
+      if(!S.last)throw new Error('Sincronizza prima l’archivio.');
+      if(action==='backup'&&(!navigator.onLine||S.syncing||S.error))throw new Error('Sincronizza online prima di creare il backup.');
+      if(action==='backup'&&!confirm('Salvare soltanto le cene concluse e le impostazioni del gruppo? Le cene in corso, gli account di accesso e le note personali non sono incluse.'))return;
+      const stamp=localDate();
+      if(action==='excel')await saveFile('Garcon_'+stamp+'.xlsx',publishedWorkbook(S.data),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      else await saveFile('Garcon_backup_'+stamp+'.json',JSON.stringify(makeBackup(S.data),null,2),'application/json');
+      return;
+    }
+    if(action==='restore'){if(!S.me?.is_admin)throw new Error('Richiesto amministratore.');if(!navigator.onLine)throw new Error('Ripristino disponibile online.');document.querySelector('#restore-file').click();return;}
+
     if(action==='sync'){await sync({manual:true});return;}
     if(action==='dinner'){nav('dinner',id);return;}
     if(action==='create-select'){nav('create-select');return;}
@@ -384,7 +424,7 @@ root.addEventListener('click',async ev=>{
       if(S.syncing)throw new Error('Attendi la fine della sincronizzazione.');
       await db.del(key('snapshot'));await db.del(key('profile'));S.me=null;S.data=blank();S.notes=[];S.drafts={};S.pending={};S.last=null;S.error='';await auth.logout();render();return;
     }
-  }catch(error){alert(error.message||'Operazione non riuscita.');}
+  }catch(error){if(error.name!=='AbortError')alert(error.message||'Operazione non riuscita.');}
 });
 window.addEventListener('online',()=>sync());
 window.addEventListener('offline',()=>{S.error='Connessione assente';safeRender();});
@@ -400,7 +440,8 @@ async function init(){
     }
     if(frag.has('error')){history.replaceState(null,'',location.pathname+location.search);S.error='Link di recupero scaduto o non valido.';}
 
-    if('serviceWorker' in navigator){navigator.serviceWorker.register('./sw.js').catch(()=>{});}
+    if('serviceWorker' in navigator&&!globalThis.Capacitor?.isNativePlatform?.()){navigator.serviceWorker.register('./sw.js').catch(()=>{});}
+    if(globalThis.Capacitor?.isNativePlatform?.())globalThis.Capacitor.Plugins.App?.addListener('backButton',()=>{if(S.me&&S.page!=='home')nav('home');else globalThis.Capacitor.Plugins.App.minimizeApp();});
     if(auth.session())await loadLocal();
     S.ready=true;render();
     if(auth.session()){

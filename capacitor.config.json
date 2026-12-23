@@ -1,0 +1,6 @@
+{
+  "appId":"it.garcon.app",
+  "appName":"Garçon",
+  "webDir":"www",
+  "server":{"androidScheme":"https"}
+}

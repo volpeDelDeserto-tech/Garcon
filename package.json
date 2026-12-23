@@ -1,1 +1,9 @@
-{"name":"garcon","version":"0.3.0","type":"module","private":true,"scripts":{"test":"node --test tests/*.test.js","serve":"python3 -m http.server 8080"}}
+{
+  "name":"garcon",
+  "version":"0.4.0",
+  "type":"module",
+  "private":true,
+  "scripts":{"test":"node --test tests/*.test.js","serve":"python3 -m http.server 8080","android:prepare":"node scripts/prepare-android.mjs"},
+  "dependencies":{"@capacitor/core":"^7.0.0","@capacitor/android":"^7.0.0","@capacitor/filesystem":"^7.0.0","@capacitor/share":"^7.0.0","@capacitor/app":"^7.0.0"},
+  "devDependencies":{"@capacitor/cli":"^7.0.0"}
+}
