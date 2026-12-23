@@ -1,0 +1,65 @@
+import {CONFIG} from './config.js';
+const SESSION_KEY='garcon.session.v1:'+CONFIG.url;
+export class ApiError extends Error {
+  constructor(message,status=0){super(message);this.name='ApiError';this.status=status;}
+}
+function load(){try{return JSON.parse(localStorage.getItem(SESSION_KEY)||'null')}catch{return null}}
+let session=load(), refreshing=null, generation=0;
+function save(value){session=value;if(value)localStorage.setItem(SESSION_KEY,JSON.stringify(value));else localStorage.removeItem(SESSION_KEY);}
+function normalize(data){
+  if(!data?.access_token||!data?.refresh_token||!data?.user?.id)throw new ApiError('Risposta di autenticazione non valida');
+  return {access_token:data.access_token,refresh_token:data.refresh_token,user:{id:data.user.id,email:data.user.email},expires_at:data.expires_at||Math.floor(Date.now()/1000)+(data.expires_in||3600)};
+}
+async function request(path,{method='POST',body,token}={}){
+  const headers={'apikey':CONFIG.publishableKey,'Accept':'application/json','Content-Type':'application/json'};
+  if(token)headers.Authorization='Bearer '+token;
+  let response;
+  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),14000);
+  try{
+    response=await fetch(CONFIG.url+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),signal:controller.signal,cache:'no-store'});
+    const raw=await response.text();let data=null;
+    try{data=raw?JSON.parse(raw):null}catch{if(response.ok)throw new ApiError('Risposta non valida',response.status);}
+    if(!response.ok)throw new ApiError(data?.message||data?.msg||data?.error_description||('Errore HTTP '+response.status),response.status);
+    return data;
+  }catch(e){if(e instanceof ApiError)throw e;throw new ApiError('Supabase non raggiungibile. Verifica la connessione.',0)}
+  finally{clearTimeout(timeout)}
+}
+export const auth={
+  session:()=>session,
+  async login(email,password){
+    const g=++generation;
+    const data=await request('/auth/v1/token?grant_type=password',{body:{email,password}});
+    if(g!==generation)throw new ApiError('Accesso annullato');
+    save(normalize(data));return session;
+  },
+  async token(force=false){
+    if(!session)throw new ApiError('Accesso richiesto',401);
+    if(!force&&session.expires_at>Date.now()/1000+60)return session.access_token;
+    if(refreshing)return refreshing;
+    const g=generation;
+    const run=async()=>{
+      // Se un'altra scheda ha già aggiornato la sessione, riusa la nuova.
+      const current=load();
+      if(current?.user?.id===session?.user?.id&&current.access_token!==session.access_token){
+        session=current;if(session.expires_at>Date.now()/1000+60)return session.access_token;
+      }
+      const token=session.refresh_token;
+      const next=await request('/auth/v1/token?grant_type=refresh_token',{body:{refresh_token:token}});
+      if(g!==generation)throw new ApiError('Sessione modificata',401);
+      save(normalize(next));return session.access_token;
+    };
+    refreshing=(globalThis.navigator?.locks?.request?navigator.locks.request(SESSION_KEY,run):run()).finally(()=>refreshing=null);
+    return refreshing;
+  },
+  clear(){generation++;save(null);},
+  async logout(){
+    const token=session?.access_token;this.clear();
+    if(token&&navigator.onLine){try{await request('/auth/v1/logout?scope=local',{token});}catch{/* uscita locale anche senza rete */}}
+  }
+};
+export async function rpc(name,body={}){
+  const path='/rest/v1/rpc/'+name;
+  let token=await auth.token();
+  try{return await request(path,{body,token})}
+  catch(e){if(e.status!==401)throw e;token=await auth.token(true);return request(path,{body,token})}
+}

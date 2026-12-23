@@ -1,0 +1,1 @@
+{"name":"garcon","version":"0.2.0","type":"module","private":true,"scripts":{"test":"node --test tests/*.test.js","serve":"python3 -m http.server 8080"}}
