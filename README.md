@@ -1,57 +1,78 @@
-# Garçon 0.8 — Statistiche
+# Garçon 0.9 — Guida pubblica
 
-Grafica rustica della 0.7 invariata. Le statistiche aggiungono:
+Due versioni, stesso Supabase e repository GitHub:
 
-- Indietro contestuale: dalla statistica si torna all'elenco delle
-  statistiche, dal dettaglio di una cena alla classifica precedente.
-  I pulsanti Totale, Menù, Location e Conto non creano pagine intermedie.
-- Classifica assoluta per ristorante, di tutti gli anni, su 30 punti:
-  somma delle medie dei tre criteri storici. Ogni visita valida conta
-  allo stesso modo quando il ristorante è stato visitato più volte.
-  Le cene senza voti validi per almeno uno dei tre criteri sono escluse
-  dal totale, ma restano disponibili per eventuali classifiche separate.
-- Classifiche separate Menù, Location e Conto su 10; classifica delle
-  singole visite; classifica annuale secondo le regole originali.
-- Rapporto qualità/prezzo = punteggio storico / costo a persona (€).
-  Un costo non registrato o zero non è un divisore valido.
-- Grafici a barre, a colonne e a linee con andamenti annuali,
-  confronti e legenda. Tutti i dati rimangono disponibili nelle liste
-  o tabelle complete. I grafici delle classifiche mostrano fino a 8
-  voci, quelli di partecipanti/criteri fino a 10.
-- Spiegazione e formule nelle nuove pagine delle statistiche.
-- Solo cene pubblicate. N/D non entra nelle medie; zero conta.
+- Versione privata (PWA/Android): login, valutazioni e archivio completo.
+- Guida pubblica: https://volpedeldeserto-tech.github.io/Garcon/guida/
+  accessibile online da Android, iPhone e computer senza installazione o login.
 
-Grafici Canvas locali: nessuna libreria esterna o servizio a pagamento,
-nessun cambiamento alle regole annuali o alla banca dati.
+Tutte le funzioni private della 0.8 rimangono invariate. La guida ha
+un proprio percorso, interfaccia e client dati anonimo. Non carica
+i token o la cache privata. Usa il nuovo endpoint aggregato
+garcon_public_guide; nessun dato pubblicato all'inizio. Nessun servizio
+aggiuntivo a pagamento. L'uso rimane soggetto ai limiti del piano
+Supabase e GitHub.
 
-## Aggiornamento dalla 0.7
+## Aggiornamento
 
-1. Nessuna migrazione SQL. Non rieseguire gli script precedenti.
-2. Estrarre lo ZIP. Caricare i file e le cartelle di 02_GITHUB nella
-   radice del repository Garcon sovrascrivendo quelli esistenti.
-   Includere il nuovo file charts.js e mantenere la cartella assets/.
-3. Il workflow .github/workflows/android-apk.yml non è cambiato dalla 0.7.
-   Non occorre caricarlo nuovamente se è già presente.
-4. Actions > Genera APK Android > Run workflow > main, lasciando attiva
-   l'opzione di pubblicazione Release. Attendere sia build sia publish.
-5. Sul telefono che ha la 0.7, aprire Garçon o premere Impostazioni >
-   Controlla aggiornamenti. Dovrebbe essere proposta la 0.8. Premere
-   Scarica aggiornamento, aprire il file nel browser/download e
-   confermare l'installazione sopra la 0.7. Non disinstallare l'app.
-   In alternativa il download è disponibile in GitHub Releases.
-6. Su iPhone riaprire Garçon online dopo il deploy GitHub Pages; se serve
-   chiudere e riaprire la webapp per completare l'aggiornamento della cache.
+1. **Prima eseguire** il nuovo script 09_guida_pubblica_0_9.sql in
+   Supabase, ottenendo Success. Eseguire anche il test transazionale
+   10_verifica_guida_pubblica.sql del pacchetto SUPABASE.
+2. Caricare il contenuto della cartella 02_GITHUB nella radice di
+   GitHub Garcon; mantenere i percorsi e in particolare caricare
+   integralmente la **nuova cartella guida/**.
+3. Non caricare i file SQL su GitHub. Il workflow
+   .github/workflows/android-apk.yml non è cambiato.
+4. Attendere il deploy GitHub Pages. Aprire il link /guida/:
+   se non avete ancora autorizzato ristoranti, l'elenco sarà vuoto.
+5. Actions > Genera APK Android > Run workflow > main, pubblicazione
+   Release attiva. Usare la firma esistente, non cambiare appId.
+6. Sul telefono installare l'aggiornamento 0.9 sopra la precedente.
+   Per iPhone, riaprire la webapp privata dopo il deploy Pages.
+7. Come amministratore: Impostazioni > Guida pubblica > selezionare
+   un ristorante, verificare i metadati pubblici, abilitare e salvare.
+   Dopo il salvataggio, aprire la guida in una finestra anonima e
+   verificare che la scheda sia visibile senza login.
 
-Usare la stessa firma e lo stesso appId della 0.7. I dati del gruppo,
-procedure di voto, account, archivio, backup e note locali rimangono
-compatibili. Configurazione SMTP rimane da completare.
+## Criteri pubblici
+
+- Solo ristoranti che l'amministratore ha abilitato espressamente.
+- Solo cene concluse con tutte le schede ricevute.
+- Una singola media richiede almeno 2 voti numerici validi. Zero vale,
+  N/D non entra nelle medie. Medie per visita a due decimali.
+- Totale storico: media dei totali delle visite complete; ogni totale è
+  somma delle tre medie (0–30). Le classifiche separate (0–10)
+  possono includere ulteriori visite con un solo criterio disponibile.
+- Costo medio: media dei costi a persona conosciuti, anche zero.
+- Qualità/prezzo: media dei rapporti tra totale (0–30) e costo a
+  persona positivo delle visite complete.
+- Le date sono quelle delle visite; non sono prezzi correnti.
+- Categoria gastronomica e località sono metadati pubblici impostabili
+  dall'amministratore, non il tema privato del concorso.
+- Non sono restituiti nomi dei votanti, schede personali, organizzatori,
+  guidatori o temi. Con gruppi piccoli le medie potrebbero comunque
+  consentire inferenze a chi conosce voti e presenze: concordare la
+  pubblicazione con tutti. I dati pubblici possono essere copiati.
+- La guida richiede Internet per leggere dati aggiornati. Non registra
+  dati nello storage locale. Rilegge i dati quando torna visibile e
+  periodicamente; la revoca è effettiva nelle nuove risposte. È
+  impostata come noindex (accesso tramite link, non esclusione sicura).
+
+## Funzioni della guida
+
+Ricerca per nome/località, filtri cucina e costo, ordinamento,
+classifiche generali e separate, rapporto qualità/prezzo, grafici di
+andamento, schede dettagliate con date e prezzi, confronto di massimo
+tre ristoranti, collegamento di ricerca su Google Maps, pagina Chi siamo
+e nota sulle opinioni personali. Non è una piattaforma per votare da
+parte di estranei. I link Maps aprono il servizio esterno soltanto su
+richiesta dell'utente.
 
 ## Verifiche
 
-29 test automatici: npm test.
-Inclusi casi con più visite allo stesso ristorante, parità, voti N/D
-e zero, costi mancanti/zero, cene non pubblicate, navigazione simulata,
-grafici Canvas tramite contesto simulato, coerenza versioni, asset
-locali e preparazione del bundle Android.
-La compilazione APK su GitHub e le verifiche di rendering su dispositivi
-Android e iPhone devono ancora essere eseguite.
+33 test automatici (npm test) su API, autenticazione, navigazione,
+pubblicazione amministrativa simulata, calcoli, filtri, rendering
+simulato delle schermate, revoca nella guida e coerenza delle versioni.
+Le verifiche SQL reali devono essere eseguite su Supabase con il file
+di test transazionale fornito. La compilazione Android e la resa
+grafica effettiva su dispositivi devono essere confermate dopo il deploy.

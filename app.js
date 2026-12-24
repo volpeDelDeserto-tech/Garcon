@@ -9,7 +9,7 @@ import {DEFAULT_CRITERIA,core,parseScore,money,euro,fmt,mean,safeSnapshot,histor
 
 const root=document.querySelector('#app');
 const blank=()=>({catalog:{members:[],seasons:[],season_members:[],restaurants:[]},dinners:[]});
-const S={page:'home',id:null,year:null,me:null,data:blank(),drafts:{},pending:{},notes:[],syncing:false,last:null,error:'',ready:false,memberList:[],registrationList:[],accessStatus:'unknown',authMessage:'',registrationEmail:'',recoveryToken:null,loginMode:'login',archiveFilter:{},trail:[],update:{kind:'unknown'},checkingUpdate:false};
+const S={page:'home',id:null,year:null,me:null,data:blank(),drafts:{},pending:{},notes:[],syncing:false,last:null,error:'',ready:false,memberList:[],registrationList:[],accessStatus:'unknown',authMessage:'',registrationEmail:'',recoveryToken:null,loginMode:'login',archiveFilter:{},guideRows:[],guideQuery:'',trail:[],update:{kind:'unknown'},checkingUpdate:false};
 const esc=v=>String(v??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
 const e=esc;
 const key=kind=>'user:'+auth.session()?.user.id+':'+kind;
@@ -36,7 +36,7 @@ const routeLabel=r=>{
     if(r.id?.startsWith('restaurant:'))return 'Ristorante';
     return 'Statistica';
   }
-  return ({stats:'Statistiche',after:'Valuta ristorante',archive:'Archivio',dinner:'Cena',vote:'Valutazione','create-select':'Scegli anno',create:'Nuova cena',notes:'Note personali',settings:'Impostazioni',members:'Partecipanti',rules:'Regolamento',year:'Configurazione',unused:'Ristoranti inutilizzati'})[r.page]||'Indietro';
+  return ({stats:'Statistiche',after:'Valuta ristorante',archive:'Archivio',dinner:'Cena',vote:'Valutazione','create-select':'Scegli anno',create:'Nuova cena',notes:'Note personali',settings:'Impostazioni',members:'Partecipanti',rules:'Regolamento',year:'Configurazione',unused:'Ristoranti inutilizzati','guide-admin':'Guida pubblica','guide-edit':'Pubblicazione'})[r.page]||'Indietro';
 };
 const title=(t,sub='')=>'<div class="pagehead"><button class="back" data-action="back">‹ &nbsp; '+e(routeLabel(S.trail.at(-1)))+'</button><h1>'+e(t)+'</h1>'+(sub?'<p class="muted">'+e(sub)+'</p>':'')+'</div>';
 function currentRoute(){return {page:S.page,id:S.id,year:S.year,scroll:window.scrollY||0};}
@@ -59,9 +59,9 @@ function remember(){return Promise.all([db.put(key('profile'),S.me),db.put(key('
 function saveDrafts(){return db.put(key('drafts'),S.drafts);}
 function savePending(){return db.put(key('pending'),S.pending);}
 function replaceDinner(d){const index=S.data.dinners.findIndex(x=>x.id===d.id);if(!d.published_at)d.published_ballots=[];if(index<0)S.data.dinners.unshift(d);else S.data.dinners[index]=d;}
-function safeRender(){if(!S.me||!['archive','vote','create','year','note-edit','admin-vote','edit-dinner','members'].includes(S.page))render();else{const el=document.querySelector('#sync-status');if(el)el.textContent=statusText();if(S.page==='archive'){const box=document.querySelector('#archive-results');if(box)box.innerHTML=archiveRows();}}}
+function safeRender(){if(!S.me||!['archive','vote','create','year','note-edit','admin-vote','edit-dinner','members','guide-admin','guide-edit'].includes(S.page))render();else{const el=document.querySelector('#sync-status');if(el)el.textContent=statusText();if(S.page==='archive'){const box=document.querySelector('#archive-results');if(box)box.innerHTML=archiveRows();}}}
 async function clearPrivateView(){
-  S.me=null;S.data=blank();S.last=null;S.drafts={};S.pending={};S.notes=[];S.memberList=[];S.registrationList=[];S.trail=[];
+  S.me=null;S.data=blank();S.last=null;S.drafts={};S.pending={};S.notes=[];S.memberList=[];S.registrationList=[];S.guideRows=[];S.guideQuery='';S.trail=[];
   if(auth.session()){
     try{await Promise.all([db.del(key('snapshot')),db.del(key('profile'))]);}
     catch{auth.clear();S.accessStatus='unknown';S.error='Archivio locale non disponibile. Accedi nuovamente.';}
@@ -70,6 +70,15 @@ async function clearPrivateView(){
 async function loadAdminUsers(){
   const [members,registrations]=await Promise.all([rpc('garcon_admin_member_list'),rpc('garcon_admin_registration_list')]);
   S.memberList=members;S.registrationList=registrations;
+}
+async function loadGuideAdmin(){
+  if(!S.me?.is_admin)throw new Error('Richiesto amministratore.');
+  if(!navigator.onLine)throw new Error('La pubblicazione richiede la connessione.');
+  const account=auth.session()?.user.id;
+  const rows=await rpc('garcon_admin_guide_list');
+  if(!S.me?.is_admin||auth.session()?.user.id!==account)throw new Error('Sessione modificata.');
+  if(!Array.isArray(rows))throw new Error('Risposta guida non valida.');
+  S.guideRows=rows;
 }
 async function loadLocal(){
   const [profile,cache,drafts,pending,notes]=await Promise.all(['profile','snapshot','drafts','pending','notes'].map(x=>db.get(key(x))));
@@ -382,8 +391,24 @@ function noteEditHtml(){
   const n=S.notes.find(n=>n.id===S.id);
   return title(n?'Modifica nota':'Nuova nota')+'<form id="note-form" class="stack"><label class="field">Appunto<textarea name="text" required maxlength="20000" rows="8">'+e(n?.text||'')+'</textarea></label><label class="check"><input type="checkbox" name="discussed" '+(n?.discussed?'checked':'')+'> Proposta discussa</label><div id="form-msg"></div><button class="primary">Salva nota</button>'+(n?btn('Elimina nota','note-delete','danger','data-id="'+e(n.id)+'"'):'')+'</form>';
 }
+const GUIDE_URL=CONFIG.webUrl+'guida/';
+function guideAdminRows(){
+  const q=S.guideQuery.trim().toLocaleLowerCase('it-IT');
+  const rows=S.guideRows.filter(r=>[r.name,r.public_name,r.locality,r.category].join(' ').toLocaleLowerCase('it-IT').includes(q));
+  return rows.map(r=>'<button class="card-button" data-action="guide-edit" data-id="'+e(r.id)+'"><div class="row"><strong>'+e(r.name)+'</strong><span class="chip">'+(r.enabled?(r.eligible_visits?'Pubblico':'Abilitato'):'Privato')+'</span></div><p class="hint">'+e(r.eligible_visits)+' visite idonee su '+e(r.published_visits)+' concluse'+(r.category?' · '+e(r.category):'')+'</p></button>').join('')||empty('Nessun ristorante','Non ci sono ristoranti corrispondenti.');
+}
+function guideAdminHtml(){
+  if(!S.me?.is_admin)return title('Guida pubblica')+notice('Accesso riservato.','error');
+  const n=S.guideRows.filter(r=>r.enabled&&r.eligible_visits>0).length;
+  return title('Guida pubblica')+'<div class="stack"><section class="card"><h3>'+n+' '+(n===1?'ristorante visibile':'ristoranti visibili')+'</h3><p class="hint">Solo le medie di Menù, Location e Conto, i costi a persona e le date delle visite idonee. Nessun voto individuale. Ogni criterio richiede almeno due voti validi. I ristoranti sono privati finché non li abiliti.</p><a class="guide-link" href="'+e(GUIDE_URL)+'" target="_blank" rel="noopener noreferrer">Apri la guida pubblica ↗</a><p class="small muted">'+e(GUIDE_URL)+'</p>'+btn('Aggiorna elenco','guide-refresh','secondary')+'</section><input type="search" aria-label="Cerca ristorante" placeholder="Cerca ristorante" id="guide-search" value="'+e(S.guideQuery)+'"><div class="stack" id="guide-admin-rows">'+guideAdminRows()+'</div></div>';
+}
+function guideEditHtml(){
+  const r=S.me?.is_admin&&S.guideRows.find(r=>r.id===S.id);
+  if(!r)return title('Pubblicazione')+notice('Ristorante non disponibile.');
+  return title('Pubblicazione',r.name)+'<form id="guide-form" class="stack"><section class="card"><p class="hint">'+e(r.eligible_visits)+' visite idonee su '+e(r.published_visits)+' cene concluse.</p><label class="check"><input type="checkbox" name="enabled" '+(r.enabled?'checked':'')+'> Mostra nella guida pubblica</label>'+field('Nome pubblico','<input name="name" required maxlength="250" value="'+e(r.public_name)+'">')+field('Località (facoltativa)','<input name="locality" maxlength="150" value="'+e(r.locality)+'" placeholder="Comune o indirizzo pubblico">')+(r.original_location?'<p class="hint">Località nell’archivio privato: '+e(r.original_location)+'</p>':'')+field('Categoria gastronomica (facoltativa)','<input name="category" maxlength="80" list="guide-categories" value="'+e(r.category)+'" placeholder="Es. Trattoria, Pizzeria, Pesce"><datalist id="guide-categories">'+[...new Set(S.guideRows.map(x=>x.category).filter(Boolean))].sort().map(x=>'<option value="'+e(x)+'"></option>').join('')+'</datalist>')+'<p class="hint">Verifica che nome, località e categoria non contengano informazioni personali. Quando abiliti il ristorante, anche le visite future saranno visibili dopo la conclusione se idonee. Disabilitandolo verrà rimosso dalle nuove consultazioni; non è possibile cancellare copie già salvate da terzi.</p></section><div id="form-msg"></div><button class="primary" type="submit">Salva pubblicazione</button></form>';
+}
 function settingsHtml(){
-  return title('Impostazioni')+'<div class="stack">'+updatePanel('settings')+'<section class="card"><h3>Account</h3><p>'+e(S.me.display_name)+(S.me.is_admin?' · Amministratore':' · Partecipante')+'</p><p class="small muted">'+e(auth.session()?.user.email)+'</p>'+btn('Esci','logout','secondary')+'</section><section class="card"><h3>Regolamento</h3>'+(S.data.catalog.seasons.length?S.data.catalog.seasons.map(s=>btn(String(s.year),'rules','secondary','data-year="'+s.year+'"')).join(''):'<p class="hint">Ancora nessun regolamento.</p>')+'</section>'+(S.me.is_admin?'<section class="card"><h3>Amministrazione</h3><p class="hint">Utenti, criteri e regolamenti</p>'+btn('Gestisci partecipanti','members','secondary')+btn('Ristoranti inutilizzati','unused','secondary')+btn('＋ Configura nuovo anno','year-new')+S.data.catalog.seasons.map(s=>btn('Modifica '+s.year,'year-edit','secondary','data-year="'+s.year+'"')).join('')+'</section>':'')+'<section class="card"><h3>Sincronizzazione</h3><p class="hint">Ultimo aggiornamento: '+e(S.last?new Date(S.last).toLocaleString('it-IT'):'mai')+'</p>'+btn('Sincronizza ora','sync','secondary')+'</section><section class="card"><h3>Esportazione</h3><p class="hint">Solo cene concluse; nessuna nota personale o voto in attesa.</p>'+btn('Esporta Excel (.xlsx)','excel','secondary')+(S.me.is_admin?btn('Backup JSON','backup','secondary')+btn('Ripristina da backup','restore','secondary')+'<input type="file" id="restore-file" accept=".json,application/json" hidden>':'')+'</section><p class="small muted">Garçon '+CONFIG.version+'</p></div>';
+  return title('Impostazioni')+'<div class="stack">'+updatePanel('settings')+'<section class="card"><h3>Account</h3><p>'+e(S.me.display_name)+(S.me.is_admin?' · Amministratore':' · Partecipante')+'</p><p class="small muted">'+e(auth.session()?.user.email)+'</p>'+btn('Esci','logout','secondary')+'</section><section class="card"><h3>Regolamento</h3>'+(S.data.catalog.seasons.length?S.data.catalog.seasons.map(s=>btn(String(s.year),'rules','secondary','data-year="'+s.year+'"')).join(''):'<p class="hint">Ancora nessun regolamento.</p>')+'</section>'+(S.me.is_admin?'<section class="card"><h3>Amministrazione</h3><p class="hint">Utenti, criteri e regolamenti</p>'+btn('Gestisci partecipanti','members','secondary')+btn('Guida pubblica','guide-admin','secondary')+btn('Ristoranti inutilizzati','unused','secondary')+btn('＋ Configura nuovo anno','year-new')+S.data.catalog.seasons.map(s=>btn('Modifica '+s.year,'year-edit','secondary','data-year="'+s.year+'"')).join('')+'</section>':'')+'<section class="card"><h3>Sincronizzazione</h3><p class="hint">Ultimo aggiornamento: '+e(S.last?new Date(S.last).toLocaleString('it-IT'):'mai')+'</p>'+btn('Sincronizza ora','sync','secondary')+'</section><section class="card"><h3>Esportazione</h3><p class="hint">Solo cene concluse; nessuna nota personale o voto in attesa.</p>'+btn('Esporta Excel (.xlsx)','excel','secondary')+(S.me.is_admin?btn('Backup JSON','backup','secondary')+btn('Ripristina da backup','restore','secondary')+'<input type="file" id="restore-file" accept=".json,application/json" hidden>':'')+'</section><p class="small muted">Garçon '+CONFIG.version+'</p></div>';
 }
 function rulesHtml(){
   const y=season(S.year);return title('Regolamento '+S.year)+'<section class="card"><p class="note-body">'+e(y?.rules||'Regolamento non ancora inserito.')+'</p><hr><h3>Criteri</h3>'+((y?.criteria||[]).map(c=>'<div class="row"><span>'+e(c.label)+'</span><strong>'+e(c.min)+'–'+e(c.max)+'</strong></div>').join(''))+'</section>';
@@ -444,7 +469,7 @@ function render(){
     case 'dinner':html=dinnerHtml(dinner(S.id));break;case 'vote':html=voteHtml(dinner(S.id));break;
     case 'archive':html=archiveHtml();break;case 'stats':html=statsHtml();break;case 'stat':html=statHtml(S.id);break;
     case 'notes':html=notesHtml();break;case 'note-edit':html=noteEditHtml();break;
-    case 'members':html=adminMembersHtml();break;case 'unused':html=unusedHtml();break;case 'edit-dinner':html=editDinnerHtml();break;case 'admin-vote':html=adminVoteHtml();break;case 'settings':html=settingsHtml();break;case 'rules':html=rulesHtml();break;case 'year':html=yearHtml();break;
+    case 'guide-admin':html=guideAdminHtml();break;case 'guide-edit':html=guideEditHtml();break;case 'members':html=adminMembersHtml();break;case 'unused':html=unusedHtml();break;case 'edit-dinner':html=editDinnerHtml();break;case 'admin-vote':html=adminVoteHtml();break;case 'settings':html=settingsHtml();break;case 'rules':html=rulesHtml();break;case 'year':html=yearHtml();break;
     default:root.innerHTML='<main class="shell home-shell">'+homeHtml()+'</main>';return;
   }
   root.innerHTML='<main class="shell">'+html+footer()+'</main>';
@@ -458,6 +483,17 @@ function collectDraft(form){
   S.drafts[d.id]=out;return out;
 }
 async function submitForm(form){
+  if(form.id==='guide-form'){
+    if(!S.me?.is_admin||!navigator.onLine)throw new Error('Richiesto amministratore online.');
+    const r=S.guideRows.find(r=>r.id===S.id);if(!r)throw new Error('Ristorante non disponibile.');
+    const enabled=Boolean(form.elements.enabled.checked),name=formValue(form,'name').trim();
+    if(!name)throw new Error('Inserisci il nome pubblico.');
+    if(enabled&&!confirm('Rendere pubblici nome, categoria, località, date, medie e costi delle visite idonee di '+name+', comprese quelle future? Conferma di aver concordato la pubblicazione con il gruppo.'))return;
+    if(!enabled&&r.enabled&&!confirm('Rimuovere il ristorante dalla guida pubblica?'))return;
+    await rpc('garcon_admin_guide_save',{p_restaurant_id:r.id,p_enabled:enabled,p_public_name:name,p_locality:formValue(form,'locality').trim(),p_category:formValue(form,'category').trim()});
+    // Ricarica dal server: l'esito non dipende da uno stato locale ottimistico.
+    await loadGuideAdmin();returnTo('guide-admin');return;
+  }
   if(form.id==='recover-form'){
     await auth.recover(formValue(form,'email').trim(),CONFIG.webUrl);
     formMsg(form,'Se esiste un account associato a questo indirizzo, riceverai un link. Controlla anche lo spam.',false);return;
@@ -557,6 +593,7 @@ root.addEventListener('submit',async ev=>{
   finally{delete form.dataset.busy;if(submit)submit.disabled=false;}
 });
 root.addEventListener('input',ev=>{
+  if(ev.target.id==='guide-search'){S.guideQuery=ev.target.value;const box=document.querySelector('#guide-admin-rows');if(box)box.innerHTML=guideAdminRows();return;}
   if(ev.target.dataset.filter){S.archiveFilter[ev.target.dataset.filter]=ev.target.value;const box=document.querySelector('#archive-results');if(box)box.innerHTML=archiveRows();}
   const form=ev.target.closest('#vote-form');
   if(form){collectDraft(form);saveDrafts().catch(err=>formMsg(form,'Bozza non salvata: '+err.message));}
@@ -620,6 +657,8 @@ root.addEventListener('click',async ev=>{
     if(action==='vote'){nav('vote',id);return;}
     if(action==='save-draft'){const f=document.querySelector('#vote-form');collectDraft(f);await saveDrafts();returnTo('dinner',S.id);return;}
     if(action==='cancel-pending'){if(S.syncing)throw new Error('Attendi la fine della sincronizzazione.');if(confirm('Annullare il voto in attesa? La bozza resta sul telefono.')){delete S.pending[id];await savePending();nav('dinner',id);}return;}
+    if(action==='guide-admin'||action==='guide-refresh'){await loadGuideAdmin();if(action==='guide-admin'){S.guideQuery='';nav('guide-admin');}else render();return;}
+    if(action==='guide-edit'){if(!S.me?.is_admin)throw new Error('Accesso riservato.');nav('guide-edit',id);return;}
     if(action==='stat'){nav('stat',id);return;}
     if(action==='rank-mode'){nav('stat',id,null,'replace');return;}
     if(action==='annual-year'){nav('stat','year:'+year);return;}
@@ -662,7 +701,7 @@ root.addEventListener('click',async ev=>{
     if(action==='logout'){
       if(Object.keys(S.pending).length&&!confirm('Ci sono voti ancora da inviare. Uscire comunque? Saranno conservati per questo account.'))return;
       if(S.syncing)throw new Error('Attendi la fine della sincronizzazione.');
-      await db.del(key('snapshot'));await db.del(key('profile'));S.me=null;S.data=blank();S.notes=[];S.drafts={};S.pending={};S.last=null;S.error='';S.accessStatus='unknown';S.loginMode='login';S.authMessage='';S.memberList=[];S.registrationList=[];S.trail=[];await auth.logout();render();return;
+      await db.del(key('snapshot'));await db.del(key('profile'));S.me=null;S.data=blank();S.notes=[];S.drafts={};S.pending={};S.last=null;S.error='';S.accessStatus='unknown';S.loginMode='login';S.authMessage='';S.memberList=[];S.registrationList=[];S.guideRows=[];S.guideQuery='';S.trail=[];await auth.logout();render();return;
     }
   }catch(error){if(error.name!=='AbortError')alert(error.message||'Operazione non riuscita.');}
 });

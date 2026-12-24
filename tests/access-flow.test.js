@@ -14,7 +14,7 @@ test('flusso registrazione, approvazione, protezione archivio e ripristino passw
   const member={id:'historical-b',display_name:'Marco',is_admin:false,enabled:true,linked:false};
   const req={id:'auth-b',email:'marco@example.test',display_name:'Marco',verified:true,rejected:false};
   let session=null,registered=false,approved=false,rejected=false,changed=false,revoked=false,resend=false,recovered=false,unauthorizedSnapshots=0;
-  let cache=new Map();
+  let cache=new Map(),guidePublished=false;
   const auth={
     session:()=>session,
     clear:()=>{session=null;},
@@ -34,6 +34,8 @@ test('flusso registrazione, approvazione, protezione archivio e ripristino passw
       return {catalog:{members:[admin,member],seasons:[],season_members:[],restaurants:[]},dinners:[]};
     }
     assert(isAdmin,'solo admin');
+    if(name==='garcon_admin_guide_list')return [{id:'r1',name:'Trattoria prova',original_location:'Verona',enabled:guidePublished,public_name:'Trattoria prova',locality:'Verona',category:'Osteria',eligible_visits:1,published_visits:1}];
+    if(name==='garcon_admin_guide_save'){assert.equal(args.p_restaurant_id,'r1');assert.equal(args.p_public_name,'Trattoria prova');assert.equal(args.p_category,'Osteria');guidePublished=args.p_enabled;return null;}
     if(name==='garcon_admin_member_list')return [admin,{...member,linked:approved}];
     if(name==='garcon_admin_registration_list')return registered&&!approved?[{...req,rejected}]:[];
     if(name==='garcon_admin_reject_registration'){assert.equal(args.p_auth_user_id,req.id);rejected=true;return null;}
@@ -65,11 +67,22 @@ test('flusso registrazione, approvazione, protezione archivio e ripristino passw
   await submitForm(form('login-form',{email:'andrea@example.test',password:'test1234'}));
   assert.equal(S.me.id,admin.id);await loadAdminUsers();S.page='members';render();assert(root.innerHTML.includes('Approva comunque'));
   await submitForm(form('',{member:member.id,name:'Marco'},{form:'approve',id:req.id}));assert(approved);
+  // Accesso amministrativo alla guida, esplicito opt-in e revoca.
+  const guideClick=(action,props={})=>listeners.click({target:{closest:()=>({dataset:{action,...props},disabled:false})}});
+  await guideClick('nav',{page:'home'});await guideClick('nav',{page:'settings'});
+  assert(root.innerHTML.includes('Guida pubblica'));
+  await guideClick('guide-admin');assert.equal(S.page,'guide-admin');assert(root.innerHTML.includes('Privato'));
+  await guideClick('guide-edit',{id:'r1'});assert.equal(S.page,'guide-edit');assert(root.innerHTML.includes('Mostra nella guida pubblica'));
+  const gf=form('guide-form',{name:'Trattoria prova',locality:'Verona',category:'Osteria',enabled:''});
+  gf.elements.enabled.checked=true;await submitForm(gf);assert(guidePublished);assert.equal(S.page,'guide-admin');assert(root.innerHTML.includes('1 ristorante visibile'));
+  await guideClick('guide-edit',{id:'r1'});gf.elements.enabled.checked=false;await submitForm(gf);assert(!guidePublished);assert(root.innerHTML.includes('Privato'));
   await auth.logout();S.me=null;
   await submitForm(form('login-form',{email:req.email,password:'test1234'}));
   assert.equal(S.me.id,member.id);assert(root.innerHTML.includes('Ciao, Marco.'));assert.equal(unauthorizedSnapshots,0);
   assert(root.innerHTML.includes('home-shell'));assert(root.innerHTML.includes('Valuta ristorante'));
   assert(!root.innerHTML.includes('Dopo la cena'));assert.equal((root.innerHTML.match(/class="home-tile"/g)||[]).length,4);
+  await guideClick('nav',{page:'settings'});assert(!root.innerHTML.includes('data-action="guide-admin"'));await guideClick('nav',{page:'home'});
+  await assert.rejects(submitForm(form('guide-form',{name:'Non autorizzato'})),/amministratore/);
   // All five Home menus still reach their real app pages.
   for(const [page,label] of [['after','Valuta ristorante'],['archive','Archivio ristoranti'],['stats','Statistiche'],['notes','Note personali'],['settings','Impostazioni']]){
     assert(root.innerHTML.includes('data-page="'+page+'"'));

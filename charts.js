@@ -64,7 +64,7 @@ function timeline(ctx,w,h,spec){
         const xx=x(i),yy=y(v);if(last)line(ctx,last.x,last.y,xx,yy,color,2.4);dot(ctx,xx,yy,color,3.8);last={x:xx,y:yy};
       });
     });
-    labels.forEach((l,i)=>{if(i%labelStep===0||i===labels.length-1)text(ctx,l,x(i),bottom+18,'center',MUTED,10);});
+    labels.forEach((l,i)=>{if(i%labelStep===0||i===labels.length-1)text(ctx,l,x(i),bottom+18,labels.length===1?'center':i===0?'left':i===labels.length-1?'right':'center',MUTED,10);});
   }
 }
 export function mountChart(canvas,spec){

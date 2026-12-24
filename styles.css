@@ -259,3 +259,4 @@ button.rank-row:hover{background:#382d24}button.rank-row:active{background:#4535
 .stat-table td{font-variant-numeric:tabular-nums}
 .stat-table th,.stat-table td{padding:10px 7px}
 @media(max-width:365px){.stat-tab{font-size:.75rem}.rank-row{gap:6px}.rank-position{flex-basis:19px}.rank-value{font-size:.79rem}.rank-description>strong{font-size:.9rem}.stat-chart{padding:14px}}
+.guide-link{display:block;color:var(--sage);font-weight:650;overflow-wrap:anywhere}
