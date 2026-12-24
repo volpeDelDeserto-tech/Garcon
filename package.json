@@ -1,6 +1,6 @@
 {
   "name":"garcon",
-  "version":"0.7.0",
+  "version":"0.8.0",
   "type":"module",
   "private":true,
   "scripts":{"test":"node --experimental-vm-modules --test tests/*.test.js","serve":"python3 -m http.server 8080","android:prepare":"node scripts/prepare-android.mjs"},

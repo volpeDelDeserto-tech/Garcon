@@ -3,12 +3,13 @@ import * as db from './store.js';
 import {CONFIG} from './config.js';
 import {isAndroidApp,fetchUpdate,openUpdate} from './updates.js';
 import {makeBackup,publishedWorkbook,saveFile} from './export.js';
-import {filterArchive,additionalStats} from './stats.js';
+import {filterArchive,additionalStats,historicalRanking,commonMeans,restaurantKey,yearlyCommonTrends,yearlyDinnerCounts,yearlyCosts,rankPositions,CORE_LABELS} from './stats.js';
+import {mountChart,niceMax} from './charts.js';
 import {DEFAULT_CRITERIA,core,parseScore,money,euro,fmt,mean,safeSnapshot,historicalScore,criterionMean,annualScore,localDate} from './domain.js';
 
 const root=document.querySelector('#app');
 const blank=()=>({catalog:{members:[],seasons:[],season_members:[],restaurants:[]},dinners:[]});
-const S={page:'home',id:null,year:null,me:null,data:blank(),drafts:{},pending:{},notes:[],syncing:false,last:null,error:'',ready:false,memberList:[],registrationList:[],accessStatus:'unknown',authMessage:'',registrationEmail:'',recoveryToken:null,loginMode:'login',archiveFilter:{},update:{kind:'unknown'},checkingUpdate:false};
+const S={page:'home',id:null,year:null,me:null,data:blank(),drafts:{},pending:{},notes:[],syncing:false,last:null,error:'',ready:false,memberList:[],registrationList:[],accessStatus:'unknown',authMessage:'',registrationEmail:'',recoveryToken:null,loginMode:'login',archiveFilter:{},trail:[],update:{kind:'unknown'},checkingUpdate:false};
 const esc=v=>String(v??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
 const e=esc;
 const key=kind=>'user:'+auth.session()?.user.id+':'+kind;
@@ -26,15 +27,41 @@ const empty=(title,body)=>'<div class="empty"><h2>'+e(title)+'</h2><p>'+e(body)+
 const statusText=()=>S.syncing?'Sincronizzazione…':!navigator.onLine?'Offline':S.error?'Da sincronizzare':Object.keys(S.pending).length?'Voti in attesa':S.last?'Sincronizzato':'Non sincronizzato';
 const statusGood=()=>!S.syncing&&navigator.onLine&&!S.error&&S.last&&Object.keys(S.pending).length===0;
 const footer=()=>'<footer class="footer"><span>'+e(S.me?.display_name)+(S.me?.is_admin?' · Admin':'')+'</span><span class="status"><i class="dot '+(statusGood()?'good':'')+'"></i><span id="sync-status">'+e(statusText())+'</span></span><button class="sync-btn" data-action="sync" '+(S.syncing?'disabled':'')+'>Aggiorna</button></footer>';
-const title=(t,sub='')=>'<div class="pagehead"><button class="back" data-action="nav" data-page="home">‹ &nbsp; Home</button><h1>'+e(t)+'</h1>'+(sub?'<p class="muted">'+e(sub)+'</p>':'')+'</div>';
-function nav(page,id=null,year=null){S.page=page;S.id=id;S.year=year;render();window.scrollTo(0,0);}
+const routeLabel=r=>{
+  if(!r||r.page==='home')return 'Home';
+  if(r.page==='stat'){
+    if(r.id==='annual')return 'Classifica annuale';
+    if(r.id?.startsWith('year:'))return 'Classifica '+r.id.slice(5);
+    if(r.id?.startsWith('ranking')||r.id==='value')return 'Classifica';
+    if(r.id?.startsWith('restaurant:'))return 'Ristorante';
+    return 'Statistica';
+  }
+  return ({stats:'Statistiche',after:'Valuta ristorante',archive:'Archivio',dinner:'Cena',vote:'Valutazione','create-select':'Scegli anno',create:'Nuova cena',notes:'Note personali',settings:'Impostazioni',members:'Partecipanti',rules:'Regolamento',year:'Configurazione',unused:'Ristoranti inutilizzati'})[r.page]||'Indietro';
+};
+const title=(t,sub='')=>'<div class="pagehead"><button class="back" data-action="back">‹ &nbsp; '+e(routeLabel(S.trail.at(-1)))+'</button><h1>'+e(t)+'</h1>'+(sub?'<p class="muted">'+e(sub)+'</p>':'')+'</div>';
+function currentRoute(){return {page:S.page,id:S.id,year:S.year,scroll:window.scrollY||0};}
+function findPrevious(predicate){for(let i=S.trail.length-1;i>=0;i--)if(predicate(S.trail[i]))return i;return -1;}
+function sameRoute(a,b){return a.page===b.page&&a.id===b.id&&a.year===b.year;}
+function showRoute(r){S.page=r.page;S.id=r.id??null;S.year=r.year??null;render();window.scrollTo(0,r.scroll||0);}
+function nav(page,id=null,year=null,mode='push'){
+  const target={page,id,year,scroll:0},current=currentRoute();
+  if(page==='home')S.trail=[];
+  else if(mode==='return'){
+    const i=findPrevious(r=>sameRoute(r,target));
+    if(i>=0){target.scroll=S.trail[i].scroll||0;S.trail=S.trail.slice(0,i);}
+    else if(!sameRoute(current,target)&&S.trail.at(-1)?.page===page)S.trail.pop();
+  }else if(mode==='push'&&!sameRoute(current,target))S.trail.push(current);
+  showRoute(target);
+}
+function goBack(){const previous=S.trail.pop();if(previous)showRoute(previous);else nav('home');}
+function returnTo(page,id=null,year=null){nav(page,id,year,'return');}
 function remember(){return Promise.all([db.put(key('profile'),S.me),db.put(key('snapshot'),{data:S.data,last:S.last})]);}
 function saveDrafts(){return db.put(key('drafts'),S.drafts);}
 function savePending(){return db.put(key('pending'),S.pending);}
 function replaceDinner(d){const index=S.data.dinners.findIndex(x=>x.id===d.id);if(!d.published_at)d.published_ballots=[];if(index<0)S.data.dinners.unshift(d);else S.data.dinners[index]=d;}
 function safeRender(){if(!S.me||!['archive','vote','create','year','note-edit','admin-vote','edit-dinner','members'].includes(S.page))render();else{const el=document.querySelector('#sync-status');if(el)el.textContent=statusText();if(S.page==='archive'){const box=document.querySelector('#archive-results');if(box)box.innerHTML=archiveRows();}}}
 async function clearPrivateView(){
-  S.me=null;S.data=blank();S.last=null;S.drafts={};S.pending={};S.notes=[];S.memberList=[];S.registrationList=[];
+  S.me=null;S.data=blank();S.last=null;S.drafts={};S.pending={};S.notes=[];S.memberList=[];S.registrationList=[];S.trail=[];
   if(auth.session()){
     try{await Promise.all([db.del(key('snapshot')),db.del(key('profile'))]);}
     catch{auth.clear();S.accessStatus='unknown';S.error='Archivio locale non disponibile. Accedi nuovamente.';}
@@ -218,33 +245,135 @@ function archiveHtml(){
   const select=(name,label,opts)=>field(label,'<select data-filter="'+name+'">'+option('','Tutti',!f[name])+opts.map(([v,t])=>option(v,t,String(v)===String(f[name]))).join('')+'</select>');
   return title('Archivio ristoranti','Le cene concluse')+'<div class="stack"><input data-filter="q" value="'+e(f.q||'')+'" placeholder="Cerca ristorante, tema o anno" type="search" aria-label="Cerca nell’archivio"><details class="card" '+(Object.keys(f).some(k=>k!=='q'&&f[k])?'open':'')+'><summary>Filtri e ordinamento</summary><div class="stack">'+select('year','Anno',S.data.catalog.seasons.map(y=>[y.year,y.year]))+select('organizer','Scelto da',S.data.catalog.members.map(m=>[m.id,m.display_name]))+select('theme','Tema',themes.map(t=>[t,t]))+['minCost','maxCost','minScore'].map((k,i)=>field(['Costo minimo (€)','Costo massimo (€)','Punteggio storico minimo / 30'][i],'<input data-filter="'+k+'" type="number" min="0" '+(i===2?'max="30"':'')+' step="0.01" value="'+e(f[k]??'')+'">')).join('')+field('Ordina per','<select data-filter="order">'+[['','Data (più recenti)'],['score','Punteggio storico'],['cost','Costo crescente']].map(([v,t])=>option(v,t,(f.order||'')===v)).join('')+'</select>')+btn('Azzera filtri','clear-filters','secondary')+'</div></details><div class="stack" id="archive-results">'+archiveRows()+'</div></div>';
 }
+const STAT_MENU=[
+  ['ranking:restaurants:total','Classifica assoluta – ristoranti','Tutti gli anni · Menù, Location e Conto'],
+  ['ranking:visits:total','Classifica storica – singole cene','Ogni visita distinta · confronto tra anni'],
+  ['annual','Classifica annuale','Punteggio secondo il regolamento dell’anno'],
+  ['core-trend','Andamento dei voti nel tempo','Menù, Location e Conto anno per anno'],
+  ['value','Qualità / prezzo','Punti storici per euro speso a persona'],
+  ['spese','Spese delle cene','Costi a persona e costi medi'],
+  ['year-cost','Costo medio per anno','Andamento della spesa pro capite'],
+  ['anni','Cene per anno','Numero di visite concluse'],
+  ['voters','Voti medi per partecipante','Chi assegna i voti più alti o più bassi'],
+  ['criteria','Medie per criterio','Confronto tra tutte le voci di voto'],
+  ['drivers','Chi guida di più','Numero di volte alla guida'],
+  ['attendance','Presenze','Numero di cene a cui si è partecipato'],
+  ['organizers','Chi ha scelto più ristoranti','Numero di cene organizzate']
+];
+let activeChart=null,disposeChart=()=>{};
 function statsHtml(){
-  const items=S.data.dinners.filter(d=>d.published_at);const withCost=items.filter(d=>d.cost_per_person!=null);
-  return title('Statistiche','Seleziona cosa consultare.')+'<div class="stack">'+[['annual','Classifica annuale','Tutti i criteri dell’anno'],['ranking','Classifica storica','Menù, location e conto'],['spese','Spese','Costo a persona'],['anni','Cene per anno','Numero di visite'],['voters','Voti medi per partecipante','Menù, location e conto'],['criteria','Medie per criterio','Confronto per scala di voto'],['drivers','Chi guida di più','Numero di volte'],['attendance','Presenze','Cene concluse a cui si è partecipato'],['organizers','Chi ha scelto più ristoranti','Numero di cene organizzate'],['year-cost','Costo medio per anno','Spesa pro capite'],['value','Qualità / prezzo','Punti storici per euro']].map(([id,t,s])=>'<button class="card-button" data-action="stat" data-id="'+id+'"><div class="row"><h3>'+t+'</h3><span class="arrow">›</span></div><p class="hint">'+s+'</p></button>').join('')+(!items.length?notice('Nessuna cena conclusa da analizzare.'):notice(items.length+' cene concluse · '+withCost.length+' con costo registrato'))+'</div>';
+  const items=S.data.dinners.filter(d=>d.published_at);
+  return title('Statistiche')+'<div class="stack">'+STAT_MENU.map(([id,t,s])=>'<button class="card-button stat-menu-item" data-action="stat" data-id="'+e(id)+'"><div class="row"><h3>'+e(t)+'</h3><span class="arrow">›</span></div><p class="hint">'+e(s)+'</p></button>').join('')+notice(items.length+' cene concluse · '+items.filter(d=>d.cost_per_person!=null).length+' con costo registrato')+'</div>';
 }
+const method=(description,formula='',example='')=>'<section class="card stat-method"><h3>Come si calcola</h3><p>'+e(description)+'</p>'+(formula?'<p class="stat-formula">'+e(formula)+'</p>':'')+(example?'<p class="hint">'+e(example)+'</p>':'')+'</section>';
+function chartCard(spec,heading,description=''){
+  activeChart=spec;
+  const legend=spec.legend||[];
+  return '<figure class="card stat-chart"><figcaption><h3>'+e(heading)+'</h3>'+(description?'<p class="hint">'+e(description)+'</p>':'')+'</figcaption><div class="chart-frame"><canvas id="stat-chart" role="img" aria-label="'+e(heading+'. '+description)+'"></canvas></div>'+(legend.length?'<div class="chart-legend">'+legend.map((name,i)=>'<span><i class="legend-dot legend-'+i+'" aria-hidden="true"></i>'+e(name)+'</span>').join('')+'</div>':'')+'</figure>';
+}
+const metricName=k=>k==='total'?'Totale':CORE_LABELS[k]||'Totale';
+const scoreLabel=(v,max)=>v==null?'N/D':fmt(v)+' / '+max;
+const breakdown=means=>core.map(k=>CORE_LABELS[k]+' '+(means[k]==null?'N/D':fmt(means[k]))).join(' · ');
+function rankRow(r,main,detail,action='',id=''){
+  const content=(r.position!=null?'<span class="rank-position">'+e(r.position)+'</span>':'')+'<span class="rank-description"><strong>'+e(r.label)+'</strong>'+(detail?'<span class="small muted">'+e(detail)+'</span>':'')+'</span><strong class="rank-value">'+e(main)+'</strong>'+(action?'<span class="rank-arrow" aria-hidden="true">›</span>':'');
+  if(action)return '<button class="rank-row '+(r.position==null?'unranked':'')+'" data-action="'+action+'" data-id="'+e(id)+'">'+content+'</button>';
+  return '<div class="rank-row '+(r.position==null?'unranked':'')+'">'+content+'</div>';
+}
+function rankTabs(group,metric){
+  return '<div class="stat-tabs" role="group" aria-label="Criterio della classifica">'+['total',...core].map(k=>'<button type="button" class="stat-tab '+(metric===k?'active':'')+'" aria-pressed="'+(metric===k)+'" data-action="rank-mode" data-id="'+e('ranking:'+group+':'+k)+'">'+e(metricName(k))+'</button>').join('')+'</div>';
+}
+function compareRankingHtml(group,metric){
+  const restaurants=group==='restaurants',total=metric==='total';
+  const rows=rankPositions(historicalRanking(S.data,metric,group));
+  const top=rows.slice(0,8);
+  const titleText=restaurants?'Classifica assoluta':'Classifica storica delle cene';
+  const explain=total?
+    'Per ogni cena calcoliamo la media dei voti validi di Menù, Location e Conto, poi sommiamo le tre medie. Le cene senza almeno un voto valido per tutti e tre i criteri non entrano nel totale.':
+    'Per ogni cena calcoliamo la media dei voti validi di '+metricName(metric)+'. Le cene senza voti validi per questo criterio sono escluse.';
+  const groupExplain=restaurants?
+    ' Ogni ristorante compare una sola volta: se è stato visitato più volte, facciamo la media delle cene valide dando lo stesso peso a ciascuna visita.':
+    ' Ogni cena rimane una voce distinta, anche quando si torna nello stesso ristorante.';
+  const formula=total?'Media Menù + Media Location + Media Conto = 0–30 punti':'Somma dei voti validi ÷ numero dei voti validi = 0–10';
+  return title(titleText,'Tutti gli anni · '+metricName(metric))+'<div class="stack">'+rankTabs(group,metric)+method(explain+groupExplain+' N/D esclusi; lo zero è un voto valido.',formula,total?'Esempio: 8,5 + 9 + 7,5 = 25 punti su 30.':'Esempio: (8 + 9 + 7) ÷ 3 = 8 punti su 10.')+
+    (rows.length?chartCard({type:'bars',rows:top.map(r=>({label:r.label,value:r.value,...(total?{segments:core.map(k=>r.means[k])}:{})})),max:total?30:10,legend:total?core.map(k=>CORE_LABELS[k]):[]},rows.length>8?'Prime 8 posizioni':'Confronto punteggi',(total?'Punti su 30':'Voto medio su 10')+' · '+rows.length+' '+(restaurants?'ristoranti':'cene'))+
+    '<section class="card rank-list"><h3>Classifica completa</h3>'+rows.map(r=>{
+      const visits=restaurants?(r.visits+' '+(r.visits===1?'visita valida':'visite valide')+(r.totalVisits>r.visits?' su '+r.totalVisits:'')):(date(r.date));
+      const detail=[restaurants?r.location:'',visits,total?breakdown(r.means):''].filter(Boolean).join(' · ');
+      return rankRow(r,scoreLabel(r.value,total?30:10),detail,restaurants?'stat':'dinner',restaurants?'restaurant:'+r.key:r.id);
+    }).join('')+'</section>':empty('Nessun risultato','Servono cene concluse con voti validi.'))+'</div>';
+}
+function restaurantStatsHtml(key){
+  const ds=S.data.dinners.filter(d=>d.published_at&&restaurantKey(d)===key).sort((a,b)=>b.dinner_date.localeCompare(a.dinner_date));
+  const r=ds[0];
+  if(!r)return title('Ristorante')+empty('Nessuna visita','Non sono disponibili cene concluse.');
+  const summary=historicalRanking(S.data,'total','restaurants').find(x=>x.key===key);
+  return title(r.restaurant_name,ds.length+' '+(ds.length===1?'visita conclusa':'visite concluse'))+'<div class="stack">'+(summary?'<section class="card"><h3>Punteggio storico medio</h3><div class="count">'+e(scoreLabel(summary.value,30))+'</div><p class="hint">'+e(breakdown(summary.means))+'</p><p class="hint">'+e(summary.visits+' visite con tutti e tre i criteri validi.')+'</p></section>':'')+
+    '<section class="card rank-list"><h3>Visite</h3>'+ds.map(d=>rankRow({label:date(d.dinner_date)},scoreLabel(historicalScore(d),30),breakdown(commonMeans(d)),'dinner',d.id)).join('')+'</section></div>';
+}
+function tableRows(headers,rows){
+  return '<div class="table-wrap stat-table"><table><thead><tr>'+headers.map(h=>'<th scope="col">'+e(h)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(v=>'<td>'+e(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+}
+const annualExplanation=()=>method('La classifica annuale usa i criteri salvati per ciascuna cena: somma dei voti, media dei voti, oppure bonus se si raggiunge la soglia prevista. Ogni contributo viene moltiplicato per il suo peso. I voti N/D sono esclusi. Non va confrontata direttamente con anni con regole diverse.','Totale = somma di (contributo di ogni criterio × suo peso)');
 function statHtml(id){
   const items=S.data.dinners.filter(d=>d.published_at);
-  if(id==='annual')return title('Classifica annuale')+'<div class="stack">'+(S.data.catalog.seasons.map(y=>btn(String(y.year),'annual-year','secondary','data-year="'+y.year+'"')).join('')||empty('Nessun anno','Configura prima un anno.'))+'</div>';
-  if(id.startsWith('year:')){
-    const y=Number(id.slice(5)), rows=items.filter(d=>d.year===y).map(d=>({d,v:annualScore(d)})).filter(x=>x.v!=null).sort((a,b)=>b.v-a.v);
-    const top=Math.max(1,...rows.map(x=>x.v));
-    return title('Classifica '+y,'Totale secondo i criteri salvati nella cena')+'<div class="stack">'+(rows.map(x=>'<button class="card-button" data-action="dinner" data-id="'+e(x.d.id)+'"><div class="row"><h3>'+e(x.d.restaurant_name)+'</h3><strong>'+e(fmt(x.v))+'</strong></div><div class="bar"><meter min="0" max="'+top+'" value="'+x.v+'"></meter></div></button>').join('')||empty('Nessun risultato','Nessuna cena conclusa.'))+'</div>';
+  if(id==='ranking')return compareRankingHtml('visits','total');
+  if(id?.startsWith('ranking:')){
+    const [,group,metric]=id.split(':');
+    return compareRankingHtml(group==='visits'?'visits':'restaurants',core.includes(metric)?metric:'total');
   }
-  if(id==='ranking'){
-    const vals=items.map(d=>({d,v:historicalScore(d)})).filter(x=>x.v!=null).sort((a,b)=>b.v-a.v);
-    return title('Classifica storica','Punteggio medio dei tre criteri fondamentali, su 30')+'<div class="stack">'+(vals.length?vals.map((x,i)=>'<button class="card-button" data-action="dinner" data-id="'+e(x.d.id)+'"><div class="row"><h3>'+e(x.d.restaurant_name)+'</h3><strong>'+e(fmt(x.v))+'</strong></div><div class="bar"><span class="small muted">'+e(x.d.year)+'</span><meter min="0" max="30" value="'+x.v+'"></meter></div></button>').join(''):empty('Nessun risultato','Servono cene concluse con i tre criteri fondamentali.'))+'</div>';
+  if(id?.startsWith('restaurant:'))return restaurantStatsHtml(id.slice('restaurant:'.length));
+  if(id==='annual'){
+    const years=[...new Set([...S.data.catalog.seasons.map(y=>y.year),...items.map(d=>d.year)])].sort((a,b)=>b-a);
+    return title('Classifica annuale')+'<div class="stack">'+annualExplanation()+(years.map(y=>btn(String(y),'annual-year','secondary','data-year="'+y+'"')).join('')||empty('Nessun anno','Configura prima un anno.'))+'</div>';
   }
-  if(id==='spese'){
-    const costs=items.map(d=>d.cost_per_person).filter(x=>x!=null);
-    return title('Spese')+'<div class="stack">'+(costs.length?'<div class="card"><div class="eyebrow">Spesa media a persona</div><div class="count">'+e(euro(mean(costs)))+'</div><hr><div class="row"><span>Totale delle cene registrate</span><strong>'+e(euro(costs.reduce((a,b)=>a+b,0)))+'</strong></div></div>'+items.filter(d=>d.cost_per_person!=null).map(d=>'<div class="card"><div class="row"><span>'+e(d.restaurant_name)+'</span><strong>'+e(euro(d.cost_per_person))+'</strong></div><span class="small muted">'+e(date(d.dinner_date))+'</span></div>').join(''):empty('Nessun costo disponibile','I costi non presenti vengono esclusi.'))+'</div>';
+  if(id?.startsWith('year:')){
+    const y=Number(id.slice(5)),rows=rankPositions(items.filter(d=>d.year===y).map(d=>({d,label:d.restaurant_name,value:annualScore(d)})).filter(r=>r.value!=null).sort((a,b)=>b.value-a.value));
+    return title('Classifica '+y)+'<div class="stack">'+annualExplanation()+
+      (rows.length?chartCard({type:'bars',rows:rows.slice(0,8),max:niceMax(Math.max(...rows.map(r=>r.value)))},rows.length>8?'Prime 8 posizioni':'Punteggi annuali','Punti secondo il regolamento salvato')+'<section class="card rank-list"><h3>Classifica completa</h3>'+rows.map(r=>rankRow(r,fmt(r.value)+' pt',date(r.d.dinner_date),'dinner',r.d.id)).join('')+'</section>':empty('Nessun risultato','Nessuna cena conclusa.'))+'</div>';
   }
-  const extra={voters:['Voti medi per partecipante','Media di tutti i voti individuali dei tre criteri base (N/D esclusi).'],criteria:['Medie per criterio','Media delle medie delle cene. Le scale differenti restano separate.'],drivers:['Chi guida di più','Solo cene concluse.'],attendance:['Presenze','Solo cene concluse.'],organizers:['Cene organizzate','Solo cene concluse.'], 'year-cost':['Costo medio per anno','Solo cene con costo registrato.'],value:['Qualità / prezzo','Punteggio storico su 30 diviso per il costo a persona (maggiore è meglio).']};
-  if(extra[id]){
-    const rows=additionalStats(S.data,id),max=Math.max(1,...rows.map(r=>r.max??r.value));
-    return title(...extra[id])+'<div class="stack">'+(rows.map(r=>'<section class="card"><div class="row"><h3>'+e(r.label)+'</h3><strong>'+e(id==='year-cost'?euro(r.value):fmt(r.value))+'</strong></div>'+(r.detail?'<p class="hint">'+e(r.detail)+'</p>':'')+'<div class="bar"><meter min="0" max="'+(r.max||max)+'" value="'+r.value+'"></meter></div>'+(r.id?btn('Apri cena','dinner','secondary','data-id="'+e(r.id)+'"'):'')+'</section>').join('')||empty('Nessun dato','Non ci sono dati sufficienti.'))+'</div>';
+  if(id==='core-trend'){
+    const rows=yearlyCommonTrends(S.data);
+    return title('Andamento dei voti','Menù, Location e Conto')+'<div class="stack">'+method('Per ciascun anno e criterio facciamo prima la media dei voti validi di ogni cena, poi la media delle cene di quell’anno. Ogni cena ha lo stesso peso; una voce senza voti validi è esclusa.', 'Media delle medie delle cene per anno · scala 0–10')+
+    (rows.length?chartCard({type:'line',labels:rows.map(r=>String(r.year)),series:core.map(k=>({values:rows.map(r=>r.means[k])})),max:10,legend:core.map(k=>CORE_LABELS[k])},'Andamento annuale','Voti medi su 10 · nessun valore interpolato se manca il voto')+'<section class="card"><h3>Valori per anno</h3>'+tableRows(['Anno','Menù','Location','Conto','Cene'],rows.map(r=>[r.year,...core.map(k=>r.means[k]==null?'N/D':fmt(r.means[k])),r.visits]))+'</section>':empty('Nessun dato','Servono cene concluse.'))+'</div>';
   }
-  const years=[...new Set(items.map(d=>d.year))].sort((a,b)=>b-a),counts=years.map(y=>items.filter(d=>d.year===y).length);
-  return title('Cene per anno')+'<div class="stack">'+(years.length?years.map((y,i)=>'<div class="card"><div class="row"><h3>'+y+'</h3><strong>'+counts[i]+'</strong></div><div class="bar"><meter min="0" max="'+Math.max(...counts)+'" value="'+counts[i]+'"></meter></div></div>').join(''):empty('Nessuna cena','Lo storico è ancora vuoto.'))+'</div>';
+  if(id==='spese'||id==='year-cost'){
+    const rows=yearlyCosts(S.data),known=items.filter(d=>typeof d.cost_per_person==='number'&&Number.isFinite(d.cost_per_person));
+    const values=known.map(d=>d.cost_per_person),yearOnly=id==='year-cost';
+    return title(yearOnly?'Costo medio per anno':'Spese delle cene')+'<div class="stack">'+method('Usiamo il costo a persona registrato per le cene concluse. I costi non inseriti sono esclusi; il costo zero è valido. La media è per cena, non per singolo partecipante.','Somma dei costi a persona ÷ numero di cene con costo',yearOnly?'L’andamento consente di confrontare le spese medie degli anni.':'La somma pro capite è un indicatore: non rappresenta necessariamente la spesa effettiva di un singolo amico.')+
+    (known.length?(!yearOnly?'<section class="card stat-summary"><h3>Spesa media a persona</h3><div class="count">'+e(euro(mean(values)))+'</div><div class="row"><span>Somma costi a persona</span><strong>'+e(euro(values.reduce((a,b)=>a+b,0)))+'</strong></div><p class="hint">'+known.length+' cene con costo su '+items.length+'</p></section>':'')+
+    chartCard({type:yearOnly?'line':'columns',labels:rows.map(r=>r.label),series:[{values:rows.map(r=>r.value)}]},'Costo medio per anno','Euro a persona')+'<section class="card"><h3>Costi annuali</h3>'+tableRows(['Anno','Media a persona','Cene con costo'],rows.map(r=>[r.label,r.value==null?'N/D':euro(r.value),r.count]))+'</section>'+
+    (!yearOnly?'<section class="card rank-list"><h3>Dettaglio delle cene</h3>'+known.sort((a,b)=>b.dinner_date.localeCompare(a.dinner_date)).map(d=>rankRow({label:d.restaurant_name},euro(d.cost_per_person),date(d.dinner_date),'dinner',d.id)).join('')+'</section>':''):empty('Nessun costo disponibile','I costi non presenti vengono esclusi.'))+'</div>';
+  }
+  if(id==='anni'){
+    const rows=yearlyDinnerCounts(S.data);
+    return title('Cene per anno')+'<div class="stack">'+method('Contiamo le cene concluse con risultati pubblicati per anno. Ogni visita conta una volta, anche se il ristorante è già stato visitato.')+
+      (rows.length?chartCard({type:'columns',labels:rows.map(r=>r.label),series:[{values:rows.map(r=>r.value)}],max:niceMax(Math.max(...rows.map(r=>r.value))),integer:true},'Numero di cene','Visite concluse per anno')+'<section class="card"><h3>Dettaglio</h3>'+tableRows(['Anno','Cene'],rows.map(r=>[r.label,r.value]))+'</section>':empty('Nessuna cena','Lo storico è ancora vuoto.'))+'</div>';
+  }
+  if(id==='value'){
+    const rows=rankPositions(additionalStats(S.data,id));
+    return title('Qualità / prezzo')+'<div class="stack">'+method('L’indice indica quanti punti di qualità ottieni per ogni euro pagato a persona. La qualità è il punteggio storico su 30 (somma delle medie di Menù, Location e Conto). Un valore più alto indica un miglior rapporto qualità/prezzo. Cene con costo assente o pari a zero, o punteggio incompleto, sono escluse.','Punteggio storico ÷ costo a persona = punti/€','Esempio: 24 punti ÷ 40 € = 0,600 punti/€. Non è un voto su 10.')+
+    (rows.length?chartCard({type:'bars',rows:rows.slice(0,8),max:niceMax(Math.max(...rows.map(r=>r.value)))},rows.length>8?'Prime 8 posizioni':'Rapporto qualità/prezzo','Punti per euro · maggiore è meglio')+'<section class="card rank-list"><h3>Classifica completa</h3>'+rows.map(r=>rankRow(r,fmt(r.value)+' pt/€',r.year+' · '+fmt(r.score)+' pt ÷ '+euro(r.cost),'dinner',r.id)).join('')+'</section>':empty('Nessun dato','Servono costo positivo e punteggio storico completo.'))+'</div>';
+  }
+  const descriptions={
+    voters:['Voti medi per partecipante','Per ogni persona facciamo la media di tutti i voti individuali validi di Menù, Location e Conto, nelle cene concluse. Ogni voto valido conta allo stesso modo. Il valore descrive il modo di votare, non la bravura nello scegliere il ristorante.','Somma dei voti validi individuali ÷ numero di voti validi (0–10)'],
+    criteria:['Medie per criterio','Per ogni criterio calcoliamo la media dei voti di ciascuna cena e poi la media tra le cene in cui era presente e valutato. Se la scala è cambiata, i criteri sono mostrati separatamente. Nel grafico i valori sono espressi in percentuale della rispettiva scala per non confrontare direttamente, ad esempio, 2/2 con 8/10.','Posizione nella scala = (media − minimo) ÷ (massimo − minimo) × 100'],
+    drivers:['Chi guida di più','Contiamo le cene concluse in cui ciascun partecipante è indicato come conducente. Se il conducente non è registrato, la cena non viene assegnata a nessuno.','Numero di cene alla guida'],
+    attendance:['Presenze','Contiamo le cene concluse in cui ogni partecipante è indicato fra i presenti. Le assenze non contano come voti zero.','Numero di cene con presenza registrata'],
+    organizers:['Chi ha scelto più ristoranti','Contiamo le cene concluse in cui ogni partecipante è indicato come organizzatore, cioè chi ha scelto il ristorante.','Numero di cene organizzate']
+  };
+  if(descriptions[id]){
+    const [label,explain,formula]=descriptions[id],rows=additionalStats(S.data,id);
+    if(id==='criteria'){
+      const normalized=rows.filter(r=>r.max>r.min).map(r=>({label:r.label,value:100*(r.value-r.min)/(r.max-r.min)})).sort((a,b)=>b.value-a.value);
+      return title(label)+'<div class="stack">'+method(explain,formula)+
+        (normalized.length?chartCard({type:'bars',rows:normalized.slice(0,10),max:100,format:v=>fmt(v)+'%'},normalized.length>10?'Prime 10 voci per posizione nella scala':'Confronto delle scale','Percentuale della scala · massimo 100%'):'')+
+        (rows.length?'<section class="card"><h3>Medie effettive</h3>'+tableRows(['Criterio','Media','Cene'],rows.map(r=>[r.label,scoreLabel(r.value,r.max),r.values.length]))+'</section>':empty('Nessun dato','Non ci sono voti validi.'))+'</div>';
+    }
+    const ranking=rankPositions(rows),isVote=id==='voters';
+    return title(label)+'<div class="stack">'+method(explain,formula)+
+      (ranking.length?chartCard({type:'bars',rows:ranking.slice(0,10),max:isVote?10:niceMax(Math.max(...ranking.map(r=>r.value))),integer:!isVote},ranking.length>10?'Primi 10 partecipanti':'Confronto partecipanti',isVote?'Media dei voti su 10':'Numero di cene')+'<section class="card rank-list"><h3>Dettaglio completo</h3>'+ranking.map(r=>rankRow(r,isVote?scoreLabel(r.value,10):fmt(r.value)+' '+(r.value===1?'cena':'cene'),r.detail||'')).join('')+'</section>':empty('Nessun dato','Non ci sono dati sufficienti.'))+'</div>';
+  }
+  return title('Statistiche')+empty('Voce non disponibile','Torna alla lista delle statistiche.');
 }
 function notesHtml(){
   return title('Note personali','I tuoi appunti restano su questo dispositivo.')+'<div class="stack">'+btn('＋ Nuova nota','note-new')+(S.notes.length?S.notes.map(n=>'<section class="card"><div class="row"><span class="small muted">'+e(new Date(n.created_at).toLocaleDateString('it-IT'))+'</span><span class="chip">'+(n.discussed?'Discussa':'Da discutere')+'</span></div><p class="note-body">'+e(n.text)+'</p>'+btn('Modifica','note-edit','secondary','data-id="'+e(n.id)+'"')+'</section>').join(''):empty('Nessuna nota','Annota qui le idee per il prossimo regolamento.'))+'</div>';
@@ -306,6 +435,7 @@ function adminVoteHtml(){
   return title('Correggi voto',memberName(b.member_id)+' · '+d.restaurant_name)+'<form id="admin-vote-form" class="stack"><section class="card">'+d.criteria.map(c=>'<div class="score-row"><strong>'+e(c.label)+'</strong><input name="score-'+e(c.key)+'" inputmode="decimal" value="'+e(b.scores[c.key]??'')+'" placeholder="'+c.min+' – '+c.max+'"><label class="nd"><input type="checkbox" name="nd-'+e(c.key)+'" '+(b.scores[c.key]==null?'checked':'')+'> N/D</label></div>').join('')+field('Motivazione','<textarea name="reason" required></textarea>')+'</section><div id="form-msg"></div><button class="primary">Conferma correzione</button></form>';
 }
 function render(){
+  disposeChart();disposeChart=()=>{};activeChart=null;
   if(!S.ready){root.innerHTML='<main class="loading"><div class="wordmark">Garçon<span>.</span></div><p>Caricamento…</p></main>';return;}
   if(!S.me){root.innerHTML=loginHtml();return;}
   let html;
@@ -318,6 +448,7 @@ function render(){
     default:root.innerHTML='<main class="shell home-shell">'+homeHtml()+'</main>';return;
   }
   root.innerHTML='<main class="shell">'+html+footer()+'</main>';
+  if(activeChart)disposeChart=mountChart(document.querySelector('#stat-chart'),activeChart);
 }
 function formMsg(form,message,error=true){const node=form.querySelector('#form-msg, [data-form-msg]');if(node)node.innerHTML=notice(message,error?'error':'ok');}
 function formValue(form,name){return form.elements[name]?.value??'';}
@@ -354,7 +485,7 @@ async function submitForm(form){
     S.registrationEmail=formValue(form,'email').trim();S.authMessage='';
     try{await auth.login(S.registrationEmail,formValue(form,'password'));}
     catch(err){if(err.code==='email_not_confirmed'||/email not confirmed/i.test(err.message))throw new Error('Conferma prima il tuo indirizzo e-mail. Puoi usare Reinvia conferma e-mail.');throw err;}
-    S.accessStatus='unknown';S.error='';S.page='home';S.loginMode='login';S.me=null;
+    S.accessStatus='unknown';S.error='';S.page='home';S.trail=[];S.loginMode='login';S.me=null;
     await sync();return;
   }
   if(form.id==='create-form'){
@@ -370,7 +501,7 @@ async function submitForm(form){
     if(!form.dataset.dinnerId)form.dataset.dinnerId=crypto.randomUUID();
     const mode=formValue(form,'cost_mode');
     const result=await rpc('garcon_create_dinner',{p_id:form.dataset.dinnerId,p_restaurant_id:restaurant,p_date:d,p_theme:formValue(form,'theme').trim()||null,p_driver_id:driver,p_attendees:attendees,p_cost_per_person:mode==='person'?amount:null,p_cost_total:mode==='total'?amount:null,p_split_count:split});
-    replaceDinner(result);await remember();nav('dinner',result.id);await sync();return;
+    replaceDinner(result);await remember();const i=findPrevious(r=>r.page==='after');if(i>=0)S.trail=S.trail.slice(0,i+1);nav('dinner',result.id,null,'replace');await sync();return;
   }
   if(form.id==='vote-form'){
     const d=dinner(S.id);if(!d||d.published_at)throw new Error('Cena già conclusa.');
@@ -378,13 +509,13 @@ async function submitForm(form){
     for(const c of d.criteria)scores[c.key]=parseScore(draft[c.key].raw,c,draft[c.key].nd);
     if(Object.values(scores).every(v=>v===null))throw new Error('È necessario almeno un voto valido.');
     S.pending[d.id]={scores,revision:d.my_ballot?.revision||0};await savePending();
-    nav('dinner',d.id);await sync();return;
+    returnTo('dinner',d.id);await sync();return;
   }
   if(form.id==='note-form'){
     const text=formValue(form,'text').trim();if(!text)throw new Error('Scrivi una nota.');
     const existing=S.notes.find(n=>n.id===S.id);
     const n={id:existing?.id||crypto.randomUUID(),created_at:existing?.created_at||new Date().toISOString(),text,discussed:form.elements.discussed.checked};
-    S.notes=[n,...S.notes.filter(x=>x.id!==n.id)];await db.put(key('notes'),S.notes);nav('notes');return;
+    S.notes=[n,...S.notes.filter(x=>x.id!==n.id)];await db.put(key('notes'),S.notes);returnTo('notes');return;
   }
   if(form.dataset.form==='approve'){
     if(!S.me?.is_admin)throw new Error('Richiesto amministratore.');
@@ -398,14 +529,14 @@ async function submitForm(form){
   if(form.id==='edit-dinner-form'){
     const d=dinner(S.id);const cost=money(formValue(form,'cost'));
     const updated=await rpc('garcon_update_dinner',{p_id:d.id,p_restaurant_id:formValue(form,'restaurant'),p_date:formValue(form,'date'),p_theme:formValue(form,'theme')||null,p_driver_id:formValue(form,'driver')||null,p_cost_per_person:cost,p_cost_total:cost===d.cost_per_person&&Number(formValue(form,'split'))===d.split_count?d.cost_total:null,p_split_count:Number(formValue(form,'split')),p_expected_revision:d.revision,p_reason:formValue(form,'reason')||null});
-    replaceDinner(updated);await remember();nav('dinner',d.id);await sync();return;
+    replaceDinner(updated);await remember();returnTo('dinner',d.id);await sync();return;
   }
   if(form.id==='admin-vote-form'){
     const d=dinner(S.id),b=d.published_ballots.find(b=>b.member_id===S.year),scores={};
     for(const c of d.criteria)scores[c.key]=parseScore(formValue(form,'score-'+c.key),c,form.elements['nd-'+c.key].checked);
     if(!confirm('Correggere definitivamente questa scheda già pubblicata?'))return;
     const updated=await rpc('garcon_admin_correct_ballot',{p_dinner_id:d.id,p_member_id:b.member_id,p_scores:scores,p_reason:formValue(form,'reason'),p_expected_revision:b.revision});
-    replaceDinner(updated);await remember();nav('dinner',d.id);await sync();return;
+    replaceDinner(updated);await remember();returnTo('dinner',d.id);await sync();return;
   }
   if(form.id==='year-form'){
     if(!navigator.onLine)throw new Error('Per salvare le impostazioni serve Internet.');
@@ -416,7 +547,7 @@ async function submitForm(form){
     const themes=[...new Set(formValue(form,'themes').split('\n').map(x=>x.trim()).filter(Boolean))];
     if(old&&!confirm('Salvare le nuove impostazioni dell’anno? Le cene già registrate non saranno ricalcolate.'))return;
     await rpc('garcon_admin_save_season',{p_year:y,p_rules:formValue(form,'rules'),p_themes:themes,p_criteria:criteria,p_members:members,p_default_split:split,p_expected_revision:old?.revision||0});
-    nav('settings');await sync();return;
+    returnTo('settings');await sync();return;
   }
 }
 root.addEventListener('submit',async ev=>{
@@ -467,6 +598,7 @@ root.addEventListener('click',async ev=>{
     if(action==='register-mode'){S.loginMode='register';S.error='';render();return;}
     if(action==='confirm-mode'){S.loginMode='confirm-email';S.error='';render();return;}
     if(action==='login-mode'){S.loginMode='login';S.recoveryToken=null;S.error='';render();return;}
+    if(action==='back'){goBack();return;}
     if(action==='nav'){nav(page);return;}
     if(action==='clear-filters'){S.archiveFilter={};render();return;}
     if(action==='excel'||action==='backup'){
@@ -486,9 +618,10 @@ root.addEventListener('click',async ev=>{
     if(action==='create-select'){nav('create-select');return;}
     if(action==='create'){nav('create',null,Number(year));return;}
     if(action==='vote'){nav('vote',id);return;}
-    if(action==='save-draft'){const f=document.querySelector('#vote-form');collectDraft(f);await saveDrafts();nav('dinner',S.id);return;}
+    if(action==='save-draft'){const f=document.querySelector('#vote-form');collectDraft(f);await saveDrafts();returnTo('dinner',S.id);return;}
     if(action==='cancel-pending'){if(S.syncing)throw new Error('Attendi la fine della sincronizzazione.');if(confirm('Annullare il voto in attesa? La bozza resta sul telefono.')){delete S.pending[id];await savePending();nav('dinner',id);}return;}
     if(action==='stat'){nav('stat',id);return;}
+    if(action==='rank-mode'){nav('stat',id,null,'replace');return;}
     if(action==='annual-year'){nav('stat','year:'+year);return;}
     if(action==='members'||action==='refresh-registrations'){await loadAdminUsers();nav('members');return;}
     if(action==='reject-registration'){
@@ -503,7 +636,7 @@ root.addEventListener('click',async ev=>{
       const d=dinner(id),reason=prompt('Motivo dell’eliminazione di '+d.restaurant_name+'?');
       if(!reason?.trim()||!confirm('Eliminare la cena e tutti i suoi voti?'))return;
       await rpc('garcon_admin_delete_dinner',{p_id:id,p_expected_revision:d.revision,p_reason:reason.trim()});
-      S.data.dinners=S.data.dinners.filter(x=>x.id!==id);delete S.pending[id];delete S.drafts[id];await Promise.all([remember(),savePending(),saveDrafts()]);nav('after');await sync();return;
+      S.data.dinners=S.data.dinners.filter(x=>x.id!==id);delete S.pending[id];delete S.drafts[id];await Promise.all([remember(),savePending(),saveDrafts()]);goBack();await sync();return;
     }
     if(action==='delete-restaurant'){
       const r=S.data.catalog.restaurants.find(r=>r.id===id);
@@ -522,14 +655,14 @@ root.addEventListener('click',async ev=>{
 
     if(action==='note-new'){nav('note-edit');return;}
     if(action==='note-edit'){nav('note-edit',id);return;}
-    if(action==='note-delete'){if(confirm('Eliminare definitivamente questa nota personale?')){S.notes=S.notes.filter(n=>n.id!==id);await db.put(key('notes'),S.notes);nav('notes');}return;}
+    if(action==='note-delete'){if(confirm('Eliminare definitivamente questa nota personale?')){S.notes=S.notes.filter(n=>n.id!==id);await db.put(key('notes'),S.notes);returnTo('notes');}return;}
     if(action==='rules'){nav('rules',null,Number(year));return;}
     if(action==='year-new'){nav('year');return;}
     if(action==='year-edit'){nav('year',null,Number(year));return;}
     if(action==='logout'){
       if(Object.keys(S.pending).length&&!confirm('Ci sono voti ancora da inviare. Uscire comunque? Saranno conservati per questo account.'))return;
       if(S.syncing)throw new Error('Attendi la fine della sincronizzazione.');
-      await db.del(key('snapshot'));await db.del(key('profile'));S.me=null;S.data=blank();S.notes=[];S.drafts={};S.pending={};S.last=null;S.error='';S.accessStatus='unknown';S.loginMode='login';S.authMessage='';S.memberList=[];S.registrationList=[];await auth.logout();render();return;
+      await db.del(key('snapshot'));await db.del(key('profile'));S.me=null;S.data=blank();S.notes=[];S.drafts={};S.pending={};S.last=null;S.error='';S.accessStatus='unknown';S.loginMode='login';S.authMessage='';S.memberList=[];S.registrationList=[];S.trail=[];await auth.logout();render();return;
     }
   }catch(error){if(error.name!=='AbortError')alert(error.message||'Operazione non riuscita.');}
 });
@@ -551,7 +684,7 @@ async function init(){
     if(frag.has('error')){history.replaceState(null,'',location.pathname+location.search);S.error='Link scaduto o non valido. Richiedine uno nuovo.';}
 
     if('serviceWorker' in navigator&&!globalThis.Capacitor?.isNativePlatform?.()){navigator.serviceWorker.register('./sw.js').catch(()=>{});}
-    if(globalThis.Capacitor?.isNativePlatform?.())globalThis.Capacitor.Plugins.App?.addListener('backButton',()=>{if(S.me&&S.page!=='home')nav('home');else globalThis.Capacitor.Plugins.App.minimizeApp();});
+    if(globalThis.Capacitor?.isNativePlatform?.())globalThis.Capacitor.Plugins.App?.addListener('backButton',()=>{if(S.me&&S.page!=='home')goBack();else globalThis.Capacitor.Plugins.App.minimizeApp();});
     if(auth.session())await loadLocal();
     S.ready=true;render();
     checkUpdates();

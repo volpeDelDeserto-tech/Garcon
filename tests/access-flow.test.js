@@ -6,6 +6,7 @@ import * as domain from '../domain.js';
 import * as exportsModule from '../export.js';
 import * as stats from '../stats.js';
 import * as updates from '../updates.js';
+import * as charts from '../charts.js';
 import {CONFIG} from '../config.js';
 
 test('flusso registrazione, approvazione, protezione archivio e ripristino password (DOM e API simulati)',async()=>{
@@ -45,7 +46,7 @@ test('flusso registrazione, approvazione, protezione archivio e ripristino passw
   const context=vm.createContext({document,window:{addEventListener(){},scrollTo(){}},navigator:{onLine:true},location:{hash:'',pathname:'/',search:'',href:CONFIG.webUrl},history:{replaceState(){}},confirm:()=>true,alert:()=>{},setInterval:()=>0,URL,URLSearchParams,console,structuredClone});
   const code=(await readFile(new URL('../app.js',import.meta.url),'utf8'))+'\nexport {S,submitForm,sync,render,loadAdminUsers};';
   const module=new vm.SourceTextModule(code,{context,identifier:'app.js'});
-  const dependencies={'./api.js':{auth,rpc,ApiError:Error},'./store.js':storage,'./config.js':{CONFIG},'./domain.js':domain,'./export.js':exportsModule,'./stats.js':stats,'./updates.js':updates};
+  const dependencies={'./api.js':{auth,rpc,ApiError:Error},'./store.js':storage,'./config.js':{CONFIG},'./domain.js':domain,'./export.js':exportsModule,'./stats.js':stats,'./updates.js':updates,'./charts.js':charts};
   await module.link(specifier=>{
     const dep=dependencies[specifier];assert(dep,specifier);
     return new vm.SyntheticModule(Object.keys(dep),function(){for(const key of Object.keys(dep))this.setExport(key,dep[key]);},{context,identifier:specifier});
@@ -79,6 +80,23 @@ test('flusso registrazione, approvazione, protezione archivio e ripristino passw
   // Update panel support and footer action are retained on the redesigned home.
   assert(root.innerHTML.includes('id="sync-status"'));assert(root.innerHTML.includes('data-action="sync"'));
   S.me={...member,display_name:'<Nome & prova>'};render();assert(root.innerHTML.includes('Ciao, &lt;Nome &amp; prova&gt;.'));S.me=member;render();
+
+  // Statistiche e dettaglio: il ritorno segue davvero la cronologia in-app.
+  S.data.dinners=[{id:'d1',restaurant_id:'r1',restaurant_name:'Trattoria prova',year:2026,dinner_date:'2026-04-04',organizer_id:member.id,driver_id:member.id,published_at:'2026-04-05',cost_per_person:40,split_count:4,criteria:domain.DEFAULT_CRITERIA,attendees:[{member_id:member.id,display_name:'Marco',received:true}],published_ballots:[{member_id:member.id,scores:{menu:8,location:9,conto:7,tema:1,aperitivo:2,presenza_scenica:null}}],my_ballot:null}];
+  const click=(action,props={})=>listeners.click({target:{closest:()=>({dataset:{action,...props},disabled:false})}});
+  await click('nav',{page:'stats'});
+  await click('stat',{id:'ranking:restaurants:total'});
+  assert.equal(S.page,'stat');assert(root.innerHTML.includes('24 / 30'));assert(root.innerHTML.includes('Come si calcola'));assert(root.innerHTML.includes('id="stat-chart"'));assert(root.innerHTML.includes('Trattoria prova'));
+  await click('rank-mode',{id:'ranking:restaurants:menu'});assert(root.innerHTML.includes('8 / 10'));
+  await click('back');assert.equal(S.page,'stats');
+  await click('stat',{id:'annual'});await click('annual-year',{year:'2026'});assert.equal(S.id,'year:2026');await click('back');assert.equal(S.id,'annual');await click('back');assert.equal(S.page,'stats');
+  await click('stat',{id:'value'});assert(root.innerHTML.includes('Punteggio storico ÷ costo a persona'));assert(root.innerHTML.includes('0,6 pt/€'));await click('back');assert.equal(S.page,'stats');
+  for(const id of ['core-trend','spese','year-cost','anni','voters','criteria','drivers','attendance','organizers','ranking:visits:total']){
+    await click('stat',{id});assert(root.innerHTML.includes('Come si calcola'),id);assert(root.innerHTML.includes('id="stat-chart"'),id);await click('back');assert.equal(S.page,'stats');
+  }
+  await click('stat',{id:'ranking:restaurants:total'});await click('stat',{id:'restaurant:id:r1'});assert.equal(S.id,'restaurant:id:r1');
+  await click('dinner',{id:'d1'});assert.equal(S.page,'dinner');
+  await click('back');assert.equal(S.id,'restaurant:id:r1');await click('back');assert.equal(S.id,'ranking:restaurants:total');await click('back');assert.equal(S.page,'stats');await click('back');assert.equal(S.page,'home');
 
   await auth.logout();S.me=null;S.loginMode='recover';
   await submitForm(form('recover-form',{email:req.email}));assert(recovered);
