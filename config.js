@@ -2,6 +2,6 @@
 export const CONFIG = Object.freeze({
   url: 'https://zfilasykxvpsuthentgi.supabase.co',
   publishableKey: 'sb_publishable_GyVMpOD-TqtJq3r7qMcaoQ_6-GCeq9D',
-  version: '0.5.0',
+  version: '0.6.0',
   webUrl: 'https://volpedeldeserto-tech.github.io/Garcon/',
 });

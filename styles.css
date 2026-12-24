@@ -83,3 +83,5 @@ hr{border:0;border-top:1px solid var(--line);width:100%}
 @media(max-width:365px){.shell{padding-left:15px;padding-right:15px}.grid{gap:9px}.tile{padding:14px}.form-row{grid-template-columns:1fr}}
 @media(min-width:700px){.shell{padding-top:40px}.hero{min-height:180px}.tile{min-height:150px}}
 [hidden]{display:none!important}.criterion-row{background:#29312b}.criterion-row .text-button{font-size:.82rem}.admin-section{margin-top:22px}
+
+[data-update-panel]:empty{display:none}.update-card{border-color:var(--sage)}.update-card .primary{margin-top:8px}

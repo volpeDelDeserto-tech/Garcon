@@ -1,13 +1,14 @@
 import {auth,rpc,ApiError} from './api.js';
 import * as db from './store.js';
 import {CONFIG} from './config.js';
+import {isAndroidApp,fetchUpdate,openUpdate} from './updates.js';
 import {makeBackup,publishedWorkbook,saveFile} from './export.js';
 import {filterArchive,additionalStats} from './stats.js';
 import {DEFAULT_CRITERIA,core,parseScore,money,euro,fmt,mean,safeSnapshot,historicalScore,criterionMean,annualScore,localDate} from './domain.js';
 
 const root=document.querySelector('#app');
 const blank=()=>({catalog:{members:[],seasons:[],season_members:[],restaurants:[]},dinners:[]});
-const S={page:'home',id:null,year:null,me:null,data:blank(),drafts:{},pending:{},notes:[],syncing:false,last:null,error:'',ready:false,memberList:[],registrationList:[],accessStatus:'unknown',authMessage:'',registrationEmail:'',recoveryToken:null,loginMode:'login',archiveFilter:{}};
+const S={page:'home',id:null,year:null,me:null,data:blank(),drafts:{},pending:{},notes:[],syncing:false,last:null,error:'',ready:false,memberList:[],registrationList:[],accessStatus:'unknown',authMessage:'',registrationEmail:'',recoveryToken:null,loginMode:'login',archiveFilter:{},update:{kind:'unknown'},checkingUpdate:false};
 const esc=v=>String(v??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
 const e=esc;
 const key=kind=>'user:'+auth.session()?.user.id+':'+kind;
@@ -98,11 +99,44 @@ async function sync({manual=false}={}){
   })();
   return syncTask;
 }
+// Il controllo aggiornamenti non blocca accesso, inserimento voti o offline.
+let updateTask=null,lastUpdateCheck=0;
+function updateContent(placement){
+  const u=S.update,settings=placement==='settings';
+  if(!settings){
+    if(u.kind!=='available')return '';
+    return '<section class="card update-card"><div class="row"><strong>Nuova versione '+e(u.version)+'</strong><span class="chip">Aggiornamento</span></div><p class="hint">Garçon '+e(CONFIG.version)+' installato</p>'+btn('Scarica aggiornamento','download-update','primary')+'</section>';
+  }
+  const msg=u.kind==='available'?'Disponibile la versione '+u.version+'.':u.kind==='current'?'Hai già l’ultima versione.':u.kind==='no-release'?'Nessuna Release Android pubblicata.':u.kind==='error'?u.message:'';
+  return '<section class="card update-card"><h3>Aggiornamenti Android</h3><p class="hint">Versione installata: '+e(CONFIG.version)+'</p>'+(S.checkingUpdate?notice('Ricerca aggiornamenti…'):msg?notice(msg,u.kind==='error'?'error':''):'')+(u.kind==='available'?btn('Scarica aggiornamento','download-update','primary'):'')+btn('Controlla aggiornamenti','check-update','secondary',S.checkingUpdate?'disabled':'')+'</section>';
+}
+function updatePanel(placement){
+  return isAndroidApp()?'<div data-update-panel="'+placement+'">'+updateContent(placement)+'</div>':'';
+}
+function refreshUpdatePanels(){
+  document.querySelectorAll?.('[data-update-panel]').forEach(node=>{node.innerHTML=updateContent(node.dataset.updatePanel);});
+}
+async function checkUpdates(manual=false){
+  if(!isAndroidApp())return;
+  if(updateTask)return updateTask;
+  if(!navigator.onLine){
+    if(manual){S.update={kind:'error',message:'Connessione assente. Riprova online.'};refreshUpdatePanels();}
+    return;
+  }
+  if(!manual&&Date.now()-lastUpdateCheck<30*60*1000)return;
+  lastUpdateCheck=Date.now();S.checkingUpdate=true;refreshUpdatePanels();
+  updateTask=(async()=>{
+    try{S.update=await fetchUpdate(CONFIG.version);}
+    catch(error){S.update={kind:'error',message:error.message||'Controllo aggiornamenti non riuscito.'};}
+    finally{S.checkingUpdate=false;updateTask=null;refreshUpdatePanels();}
+  })();
+  return updateTask;
+}
 function loginHtml(){
   const intro='<main class="login"><div class="intro"><div class="wordmark">Garçon<span>.</span></div><p class="muted">Le nostre cene</p></div>';
   const emailField=(value='')=>field('E-mail','<input name="email" type="email" required maxlength="254" autocomplete="username" value="'+e(value)+'">');
   const passwordFields=()=>field('Password','<input name="password" type="password" minlength="8" required autocomplete="new-password">')+field('Conferma password','<input name="confirm" type="password" minlength="8" required autocomplete="new-password">');
-  const version='<div class="small muted">Versione '+CONFIG.version+'</div></main>';
+  const version=updatePanel('login')+'<div class="small muted">Versione '+CONFIG.version+'</div></main>';
   if(S.recoveryToken)return intro+'<section class="card"><h2>Nuova password</h2><form id="reset-form" class="stack">'+passwordFields()+'<div id="form-msg"></div><button class="primary" type="submit">Salva nuova password</button>'+btn('Annulla','login-mode','secondary')+'</form></section>'+version;
   if(S.loginMode==='recover')return intro+'<section class="card"><h2>Password dimenticata?</h2><form id="recover-form" class="stack">'+emailField(S.registrationEmail)+'<p class="hint">Ti invieremo un link per impostare una nuova password. Aprilo dal browser.</p><div id="form-msg"></div><button class="primary" type="submit">Invia link di recupero</button>'+btn('Torna al login','login-mode','secondary')+'</form></section>'+version;
   if(S.loginMode==='register')return intro+'<section class="card"><h2>Crea account</h2><form id="register-form" class="stack">'+field('Nome o soprannome','<input name="name" required maxlength="100" autocomplete="name">')+emailField()+passwordFields()+'<p class="hint">Dopo la conferma dell’e-mail, l’amministratore dovrà approvare il tuo account.</p><div id="form-msg"></div><button class="primary" type="submit">Registrati</button>'+btn('Torna al login','login-mode','secondary')+'</form></section>'+version;
@@ -118,7 +152,7 @@ function homeHtml(){
   const open=S.data.dinners.filter(d=>!d.published_at);
   const own=open.filter(d=>d.attendees?.some(a=>a.member_id===S.me.id));
   const pending=own.filter(d=>!d.my_ballot&&!S.pending[d.id]).length;
-  return '<header class="brand"><div class="wordmark">Garçon<span>.</span></div><div class="mini-mark" aria-label="Garçon">G</div></header><div class="intro"><p class="eyebrow">Le nostre cene</p><h1>Ciao, '+e(S.me.display_name)+'.</h1></div><section class="spaced"><button class="hero" data-action="nav" data-page="after"><div class="hero-top"><span class="icon">♢</span><span class="arrow">↗</span></div><div><h2>Dopo la cena</h2><p>'+(pending?e(pending+' '+(pending===1?'cena da valutare':'cene da valutare')):open.length?e(open.length+' '+(open.length===1?'cena in corso':'cene in corso')):'Inserisci e condividi la valutazione')+'</p></div></button><div class="grid">'+
+  return '<header class="brand"><div class="wordmark">Garçon<span>.</span></div><div class="mini-mark" aria-label="Garçon">G</div></header><div class="intro"><p class="eyebrow">Le nostre cene</p><h1>Ciao, '+e(S.me.display_name)+'.</h1></div><section class="spaced">'+updatePanel('home')+'<button class="hero" data-action="nav" data-page="after"><div class="hero-top"><span class="icon">♢</span><span class="arrow">↗</span></div><div><h2>Dopo la cena</h2><p>'+(pending?e(pending+' '+(pending===1?'cena da valutare':'cene da valutare')):open.length?e(open.length+' '+(open.length===1?'cena in corso':'cene in corso')):'Inserisci e condividi la valutazione')+'</p></div></button><div class="grid">'+
   [['archive','▤','Archivio'],['stats','▥','Statistiche'],['notes','✎','Note personali'],['settings','⚙','Impostazioni']].map(([page,icon,label])=>'<button class="tile" data-action="nav" data-page="'+page+'"><span class="icon">'+icon+'</span><span class="row"><strong>'+label+'</strong><span class="arrow muted">›</span></span></button>').join('')+'</div>'+(S.error?notice(S.error,'error'):'')+'</section>'+footer();
 }
 function dinnerCard(d){
@@ -211,7 +245,7 @@ function noteEditHtml(){
   return title(n?'Modifica nota':'Nuova nota')+'<form id="note-form" class="stack"><label class="field">Appunto<textarea name="text" required maxlength="20000" rows="8">'+e(n?.text||'')+'</textarea></label><label class="check"><input type="checkbox" name="discussed" '+(n?.discussed?'checked':'')+'> Proposta discussa</label><div id="form-msg"></div><button class="primary">Salva nota</button>'+(n?btn('Elimina nota','note-delete','danger','data-id="'+e(n.id)+'"'):'')+'</form>';
 }
 function settingsHtml(){
-  return title('Impostazioni')+'<div class="stack"><section class="card"><h3>Account</h3><p>'+e(S.me.display_name)+(S.me.is_admin?' · Amministratore':' · Partecipante')+'</p><p class="small muted">'+e(auth.session()?.user.email)+'</p>'+btn('Esci','logout','secondary')+'</section><section class="card"><h3>Regolamento</h3>'+(S.data.catalog.seasons.length?S.data.catalog.seasons.map(s=>btn(String(s.year),'rules','secondary','data-year="'+s.year+'"')).join(''):'<p class="hint">Ancora nessun regolamento.</p>')+'</section>'+(S.me.is_admin?'<section class="card"><h3>Amministrazione</h3><p class="hint">Utenti, criteri e regolamenti</p>'+btn('Gestisci partecipanti','members','secondary')+btn('Ristoranti inutilizzati','unused','secondary')+btn('＋ Configura nuovo anno','year-new')+S.data.catalog.seasons.map(s=>btn('Modifica '+s.year,'year-edit','secondary','data-year="'+s.year+'"')).join('')+'</section>':'')+'<section class="card"><h3>Sincronizzazione</h3><p class="hint">Ultimo aggiornamento: '+e(S.last?new Date(S.last).toLocaleString('it-IT'):'mai')+'</p>'+btn('Sincronizza ora','sync','secondary')+'</section><section class="card"><h3>Esportazione</h3><p class="hint">Solo cene concluse; nessuna nota personale o voto in attesa.</p>'+btn('Esporta Excel (.xlsx)','excel','secondary')+(S.me.is_admin?btn('Backup JSON','backup','secondary')+btn('Ripristina da backup','restore','secondary')+'<input type="file" id="restore-file" accept=".json,application/json" hidden>':'')+'</section><p class="small muted">Garçon '+CONFIG.version+'</p></div>';
+  return title('Impostazioni')+'<div class="stack">'+updatePanel('settings')+'<section class="card"><h3>Account</h3><p>'+e(S.me.display_name)+(S.me.is_admin?' · Amministratore':' · Partecipante')+'</p><p class="small muted">'+e(auth.session()?.user.email)+'</p>'+btn('Esci','logout','secondary')+'</section><section class="card"><h3>Regolamento</h3>'+(S.data.catalog.seasons.length?S.data.catalog.seasons.map(s=>btn(String(s.year),'rules','secondary','data-year="'+s.year+'"')).join(''):'<p class="hint">Ancora nessun regolamento.</p>')+'</section>'+(S.me.is_admin?'<section class="card"><h3>Amministrazione</h3><p class="hint">Utenti, criteri e regolamenti</p>'+btn('Gestisci partecipanti','members','secondary')+btn('Ristoranti inutilizzati','unused','secondary')+btn('＋ Configura nuovo anno','year-new')+S.data.catalog.seasons.map(s=>btn('Modifica '+s.year,'year-edit','secondary','data-year="'+s.year+'"')).join('')+'</section>':'')+'<section class="card"><h3>Sincronizzazione</h3><p class="hint">Ultimo aggiornamento: '+e(S.last?new Date(S.last).toLocaleString('it-IT'):'mai')+'</p>'+btn('Sincronizza ora','sync','secondary')+'</section><section class="card"><h3>Esportazione</h3><p class="hint">Solo cene concluse; nessuna nota personale o voto in attesa.</p>'+btn('Esporta Excel (.xlsx)','excel','secondary')+(S.me.is_admin?btn('Backup JSON','backup','secondary')+btn('Ripristina da backup','restore','secondary')+'<input type="file" id="restore-file" accept=".json,application/json" hidden>':'')+'</section><p class="small muted">Garçon '+CONFIG.version+'</p></div>';
 }
 function rulesHtml(){
   const y=season(S.year);return title('Regolamento '+S.year)+'<section class="card"><p class="note-body">'+e(y?.rules||'Regolamento non ancora inserito.')+'</p><hr><h3>Criteri</h3>'+((y?.criteria||[]).map(c=>'<div class="row"><span>'+e(c.label)+'</span><strong>'+e(c.min)+'–'+e(c.max)+'</strong></div>').join(''))+'</section>';
@@ -414,6 +448,12 @@ root.addEventListener('click',async ev=>{
   const b=ev.target.closest('button[data-action]');if(!b||b.disabled)return;
   const {action,page,id,year}=b.dataset;
   try{
+    if(action==='check-update'){await checkUpdates(true);return;}
+    if(action==='download-update'){
+      if(!navigator.onLine)throw new Error('Per scaricare l’APK serve la connessione.');
+      if(S.update.kind!=='available')throw new Error('Nessun aggiornamento disponibile.');
+      await openUpdate(S.update);return;
+    }
     if(action==='recover-mode'){S.loginMode='recover';S.error='';render();return;}
     if(action==='register-mode'){S.loginMode='register';S.error='';render();return;}
     if(action==='confirm-mode'){S.loginMode='confirm-email';S.error='';render();return;}
@@ -484,9 +524,9 @@ root.addEventListener('click',async ev=>{
     }
   }catch(error){if(error.name!=='AbortError')alert(error.message||'Operazione non riuscita.');}
 });
-window.addEventListener('online',()=>sync());
+window.addEventListener('online',()=>{sync();checkUpdates();});
 window.addEventListener('offline',()=>{S.error='Connessione assente';safeRender();});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&auth.session())sync();});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(auth.session())sync();checkUpdates();}});
 setInterval(()=>{if(!document.hidden&&['home','after','dinner','archive'].includes(S.page)&&auth.session())sync();},20000);
 window.addEventListener('storage',ev=>{if(!ev.key?.startsWith('garcon.session.v1:'))return;let other=null;try{other=JSON.parse(ev.newValue||'null')}catch{};if(other?.user?.id!==auth.session()?.user?.id)location.reload();});
 async function init(){
@@ -505,6 +545,7 @@ async function init(){
     if(globalThis.Capacitor?.isNativePlatform?.())globalThis.Capacitor.Plugins.App?.addListener('backButton',()=>{if(S.me&&S.page!=='home')nav('home');else globalThis.Capacitor.Plugins.App.minimizeApp();});
     if(auth.session())await loadLocal();
     S.ready=true;render();
+    checkUpdates();
     if(auth.session()){
       if(navigator.onLine)await sync();
       else if(!S.me){S.error='Prima verifica online necessaria.';render();}

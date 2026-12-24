@@ -1,46 +1,67 @@
-# Garçon 0.5
+# Garçon 0.6 - Aggiornamenti Android via GitHub Releases
 
-Aggiornamento per registrazione autonoma, approvazione da parte
-dell'amministratore e recupero password. Conserva tutte le funzioni v0.4.
+Tutte le funzioni della 0.5 sono conservate. Nessuna migrazione SQL aggiuntiva:
+la migrazione 08 della versione 0.5 deve essere già installata.
+La configurazione SMTP può essere completata più avanti.
 
-## Aggiornamento
+## Caricamento
 
-1. Eseguire prima la migrazione SQL 08 su Supabase. Configurare il servizio
-   e-mail come indicato nel pacchetto SQL (SMTP, conferma e-mail,
-   indirizzo di redirect della PWA).
-2. Estrarre lo ZIP PWA_ANDROID e caricare i file nella radice di GitHub,
-   sovrascrivendo quelli precedenti. Includere scripts/, icons/, tests/,
-   file di configurazione. Il file .github/workflows/android-apk.yml deve
-   essere aggiornato (anche manualmente in GitHub, se la cartella nascosta
-   non viene caricata). La correzione SDK Android già provata è inclusa.
-3. Attendere GitHub Pages e riaprire la webapp online; verificare
-   la versione 0.5.0. È possibile che serva chiudere e riaprire la webapp
-   dopo l'aggiornamento della cache del service worker.
-4. GitHub Actions > Genera APK Android > Run workflow.
-   Scaricare l'artefatto Garcon_0_5_APK, estrarre Garcon_0_5.apk e
-   installare sopra la versione precedente. I due repository secrets
-   originali restano invariati: non sostituire la chiave di firma.
-   Il versionCode continua a crescere con il numero di esecuzione del
-   workflow. Non cambiare nome/percorso del workflow né appId.
+1. Estrarre questo ZIP e caricare i file e le cartelle nella radice di Garcon
+   su GitHub, sostituendo la 0.5. Includere il file updates.js, scripts/ con
+   la nuova sottocartella android-native/, tests/ e tutti i file pubblici.
+2. Aggiornare manualmente il file esistente .github/workflows/android-apk.yml
+   incollando per intero il nuovo contenuto. Non rinominare il workflow/file:
+   il numero di esecuzione continua a essere il versionCode dell'APK.
+3. I secrets GARCON_ANDROID_KEYSTORE_B64 e GARCON_ANDROID_KEYSTORE_PASSWORD
+   devono restare quelli già configurati. Non caricare la chiave privata.
+4. Actions > Genera APK Android > Run workflow > main.
+   L'opzione di pubblicazione Release è attiva per impostazione predefinita.
+   Disattivarla se si vuole solo compilare e provare l'APK senza annunciare
+   una nuova versione. La pubblicazione avviene solo dal branch predefinito.
+5. Con pubblicazione attiva devono risultare riusciti sia build sia publish.
+   Il workflow crea prima la bozza, allega il solo APK firmato Garcon.apk
+   e quindi pubblica v0.6.0. In Releases sarà disponibile l'APK.
+   Il file è disponibile anche come artifact Garcon_0.6.0_APK.
 
-## Registrazione e approvazione
+Dopo il primo rilascio, collegamento diretto:
+https://github.com/volpeDelDeserto-tech/Garcon/releases/latest/download/Garcon.apk
 
-Crea account > nome, e-mail, password > conferma e-mail > login.
-Fino all'approvazione non sono accessibili cene, voti, archivio o statistiche.
-L'amministratore può approvare/rifiutare da Impostazioni > Gestisci
-partecipanti, oppure associare un profilo storico non ancora collegato.
-L'iscrizione annuale dei nuovi partecipanti è gestita separatamente.
+Il repository è pubblico: chiunque può scaricare l'APK, ma soltanto gli utenti
+approvati possono accedere ai dati Supabase. Non mettere file privati nelle
+Releases. I log/artifact di compilazione non sono il canale di distribuzione.
 
-## Recupero password
+## Primo test
 
-Usare Password dimenticata? e inserire l'e-mail.
-Il link arriva via e-mail e apre la webapp HTTPS su GitHub Pages, anche per
-Android. Dopo aver salvato la nuova password, accedere di nuovo nell'app.
-La funzione richiede SMTP operativo; nessuna password o credenziale SMTP
-è inclusa in questo repository.
+Installare la 0.6 sopra la 0.5, senza disinstallare. In Impostazioni >
+Aggiornamenti Android, premere Controlla aggiornamenti. Se v0.6.0 è la release
+più recente, deve apparire il messaggio che la versione è aggiornata.
+Per verificare veramente il download di un aggiornamento, servirà la prossima
+release con versione maggiore (es. 0.6.1 o 0.7.0) sul repository.
+
+Alla successiva apertura online, la 0.6 controlla le release pubblicate.
+Una nuova versione viene mostrata nella Home e nelle Impostazioni.
+Il pulsante Scarica aggiornamento apre l'indirizzo verificato del file nel
+browser di sistema. Aprire il file scaricato e autorizzare l'installazione se
+Android lo chiede; non disabilitare globalmente la protezione del dispositivo.
+Android verifica firma e versioneCode. Non è prevista installazione silenziosa.
+Nessun aggiornamento Android viene proposto su iPhone/PWA.
+Offline, si può continuare a usare l'app senza controllo aggiornamenti.
+
+## Versioni successive
+
+Incrementare lo stesso numero in config.js, package.json e sw.js.
+Il workflow verifica la coerenza di questi numeri, imposta versionName dal
+package.json e aumenta versionCode con GITHUB_RUN_NUMBER.
+Pubblicare una nuova release vX.Y.Z per ogni versione: una release esistente
+non viene sovrascritta. Per ricompilare lo stesso numero disattivare la
+pubblicazione. Se il passaggio publish si interrompe dopo la creazione della
+bozza, controllare la Release in GitHub prima di ritentare.
+Non cambiare appId, chiave di firma o nome del workflow.
 
 ## Test
 
-`npm test`: 17 test automatici, incluso flusso di registrazione, approvazione,
-rifiuto e reset con DOM/API simulati. Verificare migrazione su Supabase,
-recapito effettivo delle e-mail e compilazione/installazione Android.
+`npm test`: 24 test automatici, incluso confronto versioni, rilevamento APK,
+limiti API, URL non autorizzati e apertura download simulata.
+Il nuovo bridge Android va collaudato con la build reale GitHub Actions e
+l'installazione su un telefono; la pubblicazione Release non è stata
+effettuata da questo ambiente.

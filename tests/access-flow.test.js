@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import * as domain from '../domain.js';
 import * as exportsModule from '../export.js';
 import * as stats from '../stats.js';
+import * as updates from '../updates.js';
 import {CONFIG} from '../config.js';
 
 test('flusso registrazione, approvazione, protezione archivio e ripristino password (DOM e API simulati)',async()=>{
@@ -44,7 +45,7 @@ test('flusso registrazione, approvazione, protezione archivio e ripristino passw
   const context=vm.createContext({document,window:{addEventListener(){},scrollTo(){}},navigator:{onLine:true},location:{hash:'',pathname:'/',search:'',href:CONFIG.webUrl},history:{replaceState(){}},confirm:()=>true,alert:()=>{},setInterval:()=>0,URL,URLSearchParams,console,structuredClone});
   const code=(await readFile(new URL('../app.js',import.meta.url),'utf8'))+'\nexport {S,submitForm,sync,render,loadAdminUsers};';
   const module=new vm.SourceTextModule(code,{context,identifier:'app.js'});
-  const dependencies={'./api.js':{auth,rpc,ApiError:Error},'./store.js':storage,'./config.js':{CONFIG},'./domain.js':domain,'./export.js':exportsModule,'./stats.js':stats};
+  const dependencies={'./api.js':{auth,rpc,ApiError:Error},'./store.js':storage,'./config.js':{CONFIG},'./domain.js':domain,'./export.js':exportsModule,'./stats.js':stats,'./updates.js':updates};
   await module.link(specifier=>{
     const dep=dependencies[specifier];assert(dep,specifier);
     return new vm.SyntheticModule(Object.keys(dep),function(){for(const key of Object.keys(dep))this.setExport(key,dep[key]);},{context,identifier:specifier});
