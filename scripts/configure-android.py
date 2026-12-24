@@ -5,7 +5,7 @@ p=root/'build.gradle'
 s=p.read_text()
 s,n=re.subn(r'versionCode\s+\d+',f"versionCode {int(os.getenv('GITHUB_RUN_NUMBER','1'))}",s,count=1)
 assert n==1
-s,n=re.subn(r'versionName\s+["\'][^"\']+["\']','versionName "0.4.0"',s,count=1)
+s,n=re.subn(r'versionName\s+["\'][^"\']+["\']','versionName "0.5.0"',s,count=1)
 assert n==1
 p.write_text(s)
 res=root/'src/main/res'

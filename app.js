@@ -7,7 +7,7 @@ import {DEFAULT_CRITERIA,core,parseScore,money,euro,fmt,mean,safeSnapshot,histor
 
 const root=document.querySelector('#app');
 const blank=()=>({catalog:{members:[],seasons:[],season_members:[],restaurants:[]},dinners:[]});
-const S={page:'home',id:null,year:null,me:null,data:blank(),drafts:{},pending:{},notes:[],syncing:false,last:null,error:'',ready:false,memberList:[],recoveryToken:null,loginMode:'login',archiveFilter:{}};
+const S={page:'home',id:null,year:null,me:null,data:blank(),drafts:{},pending:{},notes:[],syncing:false,last:null,error:'',ready:false,memberList:[],registrationList:[],accessStatus:'unknown',authMessage:'',registrationEmail:'',recoveryToken:null,loginMode:'login',archiveFilter:{}};
 const esc=v=>String(v??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
 const e=esc;
 const key=kind=>'user:'+auth.session()?.user.id+':'+kind;
@@ -32,6 +32,17 @@ function saveDrafts(){return db.put(key('drafts'),S.drafts);}
 function savePending(){return db.put(key('pending'),S.pending);}
 function replaceDinner(d){const index=S.data.dinners.findIndex(x=>x.id===d.id);if(!d.published_at)d.published_ballots=[];if(index<0)S.data.dinners.unshift(d);else S.data.dinners[index]=d;}
 function safeRender(){if(!S.me||!['archive','vote','create','year','note-edit','admin-vote','edit-dinner','members'].includes(S.page))render();else{const el=document.querySelector('#sync-status');if(el)el.textContent=statusText();if(S.page==='archive'){const box=document.querySelector('#archive-results');if(box)box.innerHTML=archiveRows();}}}
+async function clearPrivateView(){
+  S.me=null;S.data=blank();S.last=null;S.drafts={};S.pending={};S.notes=[];S.memberList=[];S.registrationList=[];
+  if(auth.session()){
+    try{await Promise.all([db.del(key('snapshot')),db.del(key('profile'))]);}
+    catch{auth.clear();S.accessStatus='unknown';S.error='Archivio locale non disponibile. Accedi nuovamente.';}
+  }
+}
+async function loadAdminUsers(){
+  const [members,registrations]=await Promise.all([rpc('garcon_admin_member_list'),rpc('garcon_admin_registration_list')]);
+  S.memberList=members;S.registrationList=registrations;
+}
 async function loadLocal(){
   const [profile,cache,drafts,pending,notes]=await Promise.all(['profile','snapshot','drafts','pending','notes'].map(x=>db.get(key(x))));
   S.me=profile||null;S.data=cache?.data?safeSnapshot(cache.data):blank();S.last=cache?.last||null;S.drafts=drafts||{};S.pending=pending||{};S.notes=Array.isArray(notes)?notes:[];
@@ -45,9 +56,17 @@ async function sync({manual=false}={}){
   const account=auth.session().user.id;
   syncTask=(async()=>{
     try{
-      const me=await rpc('garcon_me');
+      const access=await rpc('garcon_access_status');
       if(auth.session()?.user.id!==account)return;
-      S.me=me;
+      S.accessStatus=access.status;
+      if(access.status!=='approved'||!access.profile?.id){
+        await clearPrivateView();
+        S.page='home';return;
+      }
+      if(!S.me)await loadLocal();
+      if(auth.session()?.user.id!==account)return;
+      S.me=access.profile;
+      S.loginMode='login';
       // Trasmette soltanto schede esplicitamente confermate con Condividi.
       for(const [id,p] of Object.entries(S.pending)){
         if(p.error&&!manual)continue;
@@ -73,7 +92,7 @@ async function sync({manual=false}={}){
     }catch(error){
       if(auth.session()?.user.id!==account)return;
       if(error.status===401||error.status===403||/invalid refresh token|refresh token not found/i.test(error.message)){
-        auth.clear();S.me=null;S.data=blank();S.error='Sessione non valida o utente non autorizzato. Accedi nuovamente.';
+        await clearPrivateView();auth.clear();S.accessStatus='unknown';S.loginMode='login';S.error='Sessione non valida. Accedi nuovamente.';
       }else S.error=error.message||'Sincronizzazione non riuscita.';
     }finally{S.syncing=false;syncTask=null;safeRender();}
   })();
@@ -81,9 +100,19 @@ async function sync({manual=false}={}){
 }
 function loginHtml(){
   const intro='<main class="login"><div class="intro"><div class="wordmark">Garçon<span>.</span></div><p class="muted">Le nostre cene</p></div>';
-  if(S.loginMode==='recover')return intro+'<section class="card"><h2>Recupera password</h2><form id="recover-form" class="stack">'+field('E-mail','<input name="email" type="email" required autocomplete="username">')+'<p class="hint">L’invio richiede che Supabase sia configurato per spedire e-mail di recupero.</p><div id="form-msg"></div><button class="primary" type="submit">Invia link di recupero</button>'+btn('Torna al login','login-mode','secondary')+'</form></section></main>';
-  if(S.recoveryToken)return intro+'<section class="card"><h2>Nuova password</h2><form id="reset-form" class="stack">'+field('Nuova password','<input name="password" type="password" minlength="8" required autocomplete="new-password">')+field('Conferma password','<input name="confirm" type="password" minlength="8" required autocomplete="new-password">')+'<div id="form-msg"></div><button class="primary" type="submit">Salva nuova password</button>'+btn('Annulla','login-mode','secondary')+'</form></section></main>';
-  return intro+'<section class="card"><h2>Accedi</h2><form id="login-form" class="stack">'+field('E-mail','<input name="email" type="email" required autocomplete="username" placeholder="nome@esempio.it">')+field('Password','<input name="password" type="password" required autocomplete="current-password">')+'<div id="form-msg">'+notice(S.error,'error')+'</div><button class="primary" type="submit">Entra</button>'+btn('Password dimenticata?','recover-mode','text-button')+'</form></section><p class="small muted">Accesso riservato ai partecipanti autorizzati. Per il primo accesso serve Internet.</p><div class="small muted">Versione '+CONFIG.version+'</div></main>';
+  const emailField=(value='')=>field('E-mail','<input name="email" type="email" required maxlength="254" autocomplete="username" value="'+e(value)+'">');
+  const passwordFields=()=>field('Password','<input name="password" type="password" minlength="8" required autocomplete="new-password">')+field('Conferma password','<input name="confirm" type="password" minlength="8" required autocomplete="new-password">');
+  const version='<div class="small muted">Versione '+CONFIG.version+'</div></main>';
+  if(S.recoveryToken)return intro+'<section class="card"><h2>Nuova password</h2><form id="reset-form" class="stack">'+passwordFields()+'<div id="form-msg"></div><button class="primary" type="submit">Salva nuova password</button>'+btn('Annulla','login-mode','secondary')+'</form></section>'+version;
+  if(S.loginMode==='recover')return intro+'<section class="card"><h2>Password dimenticata?</h2><form id="recover-form" class="stack">'+emailField(S.registrationEmail)+'<p class="hint">Ti invieremo un link per impostare una nuova password. Aprilo dal browser.</p><div id="form-msg"></div><button class="primary" type="submit">Invia link di recupero</button>'+btn('Torna al login','login-mode','secondary')+'</form></section>'+version;
+  if(S.loginMode==='register')return intro+'<section class="card"><h2>Crea account</h2><form id="register-form" class="stack">'+field('Nome o soprannome','<input name="name" required maxlength="100" autocomplete="name">')+emailField()+passwordFields()+'<p class="hint">Dopo la conferma dell’e-mail, l’amministratore dovrà approvare il tuo account.</p><div id="form-msg"></div><button class="primary" type="submit">Registrati</button>'+btn('Torna al login','login-mode','secondary')+'</form></section>'+version;
+  if(S.loginMode==='confirm-email')return intro+'<section class="card"><h2>Controlla la tua e-mail</h2><p>Se l’indirizzo è utilizzabile, riceverai un link per confermarlo. Dopo la conferma, accedi e attendi l’approvazione.</p><form id="resend-form" class="stack">'+emailField(S.registrationEmail)+'<div id="form-msg"></div><button class="secondary" type="submit">Reinvia conferma</button>'+btn('Vai al login','login-mode')+'</form></section>'+version;
+  if(auth.session()){
+    const messages={pending:['In attesa di approvazione','La tua richiesta è stata ricevuta. L’amministratore deve associarti al gruppo.'],rejected:['Richiesta non approvata','Contatta l’amministratore del gruppo.'],disabled:['Account disabilitato','Contatta l’amministratore del gruppo.'],unverified:['Conferma e-mail richiesta','Conferma l’indirizzo e-mail prima di accedere.'],unknown:['Verifica account','Per verificare il tuo account serve la connessione.']};
+    const msg=messages[S.accessStatus]||messages.unknown;
+    return intro+'<section class="card"><h2>'+msg[0]+'</h2><p>'+msg[1]+'</p><p class="small muted">'+e(auth.session()?.user.email)+'</p>'+notice(S.error,'error')+btn(S.syncing?'Verifica in corso…':'Controlla approvazione','sync','primary',S.syncing?'disabled':'')+btn('Esci','logout','secondary')+'</section>'+version;
+  }
+  return intro+'<section class="card"><h2>Accedi</h2><form id="login-form" class="stack">'+emailField(S.registrationEmail)+field('Password','<input name="password" type="password" required autocomplete="current-password">')+'<div id="form-msg">'+notice(S.error,'error')+notice(S.authMessage,'ok')+'</div><button class="primary" type="submit">Entra</button>'+btn('Password dimenticata?','recover-mode','text-button')+btn('Crea account','register-mode','secondary')+btn('Reinvia conferma e-mail','confirm-mode','text-button')+'</form></section><p class="small muted">Accesso riservato ai partecipanti autorizzati. Per il primo accesso serve Internet.</p>'+version;
 }
 function homeHtml(){
   const open=S.data.dinners.filter(d=>!d.published_at);
@@ -214,7 +243,10 @@ function yearHtml(){
   return title(old?'Configurazione '+year:'Nuovo anno')+'<form id="year-form" class="spaced"><section class="card">'+field('Anno','<input name="year" type="number" required min="1900" max="2200" value="'+year+'" '+(old?'readonly':'')+'>')+field('Divisore del conto','<input name="split" type="number" min="1" value="'+(source?.default_split||4)+'" required>')+field('Temi (uno per riga)','<textarea name="themes" rows="5">'+e((source?.themes||[]).join('\n'))+'</textarea>')+field('Regolamento','<textarea name="rules" rows="5">'+e(source?.rules||'')+'</textarea>')+'</section><section class="card"><fieldset><legend>Partecipanti iscritti</legend>'+S.data.catalog.members.map(m=>'<label class="check"><input type="checkbox" name="member" value="'+e(m.id)+'" '+(ids.includes(m.id)?'checked':'')+'>'+e(m.display_name)+(m.enabled?'':' (disattivato)')+'</label>').join('')+'</fieldset></section><h2>Criteri di voto</h2><div class="stack" id="criteria-list">'+(source?.criteria||DEFAULT_CRITERIA).map(criterionRow).join('')+'</div>'+btn('＋ Aggiungi criterio','add-criterion','secondary')+'<p class="hint">Le cene concluse mantengono le proprie regole. Puoi applicare esplicitamente pesi e aggregazioni già salvati.</p><div id="form-msg"></div><button class="primary" type="submit">Salva configurazione</button></form>'+(old?'<section class="card admin-section"><h3>Ricalcolo dello storico</h3><p class="hint">Applica i pesi e tipi di aggregazione salvati per i criteri esistenti alle cene concluse, senza modificare i voti.</p>'+btn('Ricalcola '+year,'recalculate','secondary','data-year="'+year+'"')+'</section>':'');
 }
 function adminMembersHtml(){
-  return title('Partecipanti','Associa un account Supabase a un profilo Garçon.')+'<div class="stack">'+S.memberList.map(m=>'<div class="card"><div class="row"><strong>'+e(m.display_name)+'</strong><span class="chip">'+(m.linked?'Collegato':'Da collegare')+'</span></div><p class="hint">'+(m.is_admin?'Amministratore':'Partecipante')+'</p></div>').join('')+'<form id="member-form" class="card"><h3>Collega account</h3><p class="hint">Crea prima l’account in Authentication → Users di Supabase. Non serve la password qui.</p>'+field('Profilo','<select name="member">'+option('','Nuovo partecipante')+S.memberList.filter(m=>!m.linked).map(m=>option(m.id,m.display_name)).join('')+'</select>')+field('Nome (solo nuovo partecipante)','<input name="name" maxlength="100">')+field('E-mail account Auth','<input name="email" type="email" required>')+'<div id="form-msg"></div><button class="primary">Collega profilo</button></form></div>';
+  const selectable=S.memberList.filter(m=>!m.linked&&!m.is_admin);
+  const registrations=S.registrationList||[];
+  const row=r=>'<section class="card"><div class="row"><strong>'+e(r.display_name||'Nome non indicato')+'</strong><span class="chip">'+(r.rejected?'Rifiutata':r.verified?'Da approvare':'E-mail non confermata')+'</span></div><p class="small muted">'+e(r.email)+'</p>'+(r.verified?'<form data-form="approve" data-id="'+e(r.id)+'" class="stack">'+field('Profilo partecipante','<select name="member">'+option('','Nuovo partecipante')+selectable.map(m=>option(m.id,m.display_name)).join('')+'</select>')+field('Nome (solo nuovo partecipante)','<input name="name" maxlength="100" value="'+e(r.display_name)+'">')+'<div data-form-msg></div><button class="primary" type="submit">'+(r.rejected?'Approva comunque':'Approva account')+'</button></form>':'<p class="hint">L’utente deve prima confermare il proprio indirizzo.</p>')+(!r.rejected?btn('Rifiuta richiesta','reject-registration','danger','data-id="'+e(r.id)+'"'):'')+'</section>';
+  return title('Partecipanti','Gestisci gli account del gruppo.')+'<div class="stack">'+btn('Aggiorna richieste','refresh-registrations','secondary')+'<h3>Richieste di registrazione</h3>'+(registrations.filter(r=>!r.rejected).map(row).join('')||'<p class="muted">Nessuna richiesta in attesa.</p>')+(registrations.some(r=>r.rejected)?'<details class="card"><summary>Richieste rifiutate</summary><div class="stack">'+registrations.filter(r=>r.rejected).map(row).join('')+'</div></details>':'')+'<h3>Profili partecipanti</h3>'+S.memberList.map(m=>'<div class="card"><div class="row"><strong>'+e(m.display_name)+'</strong><span class="chip">'+(m.linked?'Collegato':'Da collegare')+'</span></div><p class="hint">'+(m.is_admin?'Amministratore':'Partecipante')+(!m.enabled?' · Disabilitato':'')+'</p></div>').join('')+'<p class="hint">Per partecipare alle cene di un anno, aggiungi il profilo alla configurazione annuale.</p></div>';
 }
 function unusedHtml(){
   const unused=S.data.catalog.restaurants.filter(r=>!S.data.dinners.some(d=>d.restaurant_id===r.id));
@@ -244,7 +276,7 @@ function render(){
   }
   root.innerHTML='<main class="shell">'+html+footer()+'</main>';
 }
-function formMsg(form,message,error=true){const node=form.querySelector('#form-msg');if(node)node.innerHTML=notice(message,error?'error':'ok');}
+function formMsg(form,message,error=true){const node=form.querySelector('#form-msg, [data-form-msg]');if(node)node.innerHTML=notice(message,error?'error':'ok');}
 function formValue(form,name){return form.elements[name]?.value??'';}
 function collectDraft(form){
   const d=dinner(S.id);if(!d)return null;const out={};
@@ -253,20 +285,34 @@ function collectDraft(form){
 }
 async function submitForm(form){
   if(form.id==='recover-form'){
-    await auth.recover(formValue(form,'email').trim(),globalThis.Capacitor?.isNativePlatform?.()?'https://volpedeldeserto-tech.github.io/Garcon/':new URL('./',location.href).href);
-    formMsg(form,'Se l’indirizzo è autorizzato e il servizio e-mail è configurato, riceverai un link.',false);return;
+    await auth.recover(formValue(form,'email').trim(),CONFIG.webUrl);
+    formMsg(form,'Se esiste un account associato a questo indirizzo, riceverai un link. Controlla anche lo spam.',false);return;
   }
   if(form.id==='reset-form'){
     const pw=formValue(form,'password');
     if(pw!==formValue(form,'confirm'))throw new Error('Le password non coincidono.');
     if(!S.recoveryToken)throw new Error('Link di recupero assente o scaduto.');
     await auth.setRecoveredPassword(pw,S.recoveryToken);
-    S.recoveryToken=null;S.loginMode='login';auth.clear();S.me=null;S.error='';render();alert('Password aggiornata. Accedi con quella nuova.');return;
+    const token=S.recoveryToken;S.recoveryToken=null;S.loginMode='login';auth.clear();S.me=null;S.error='';S.authMessage='Password aggiornata. Accedi con quella nuova.';render();
+    try{await auth.endRecovery(token);}catch{alert('Password aggiornata, ma non è stato possibile revocare tutte le altre sessioni.');}return;
+  }
+  if(form.id==='register-form'){
+    const name=formValue(form,'name').trim(),email=formValue(form,'email').trim(),pw=formValue(form,'password');
+    if(!name||name.length>100)throw new Error('Inserisci il nome o soprannome.');
+    if(pw.length<8)throw new Error('La password deve avere almeno 8 caratteri.');
+    if(pw!==formValue(form,'confirm'))throw new Error('Le password non coincidono.');
+    await auth.signup(email,pw,name);S.registrationEmail=email;S.loginMode='confirm-email';S.error='';render();return;
+  }
+  if(form.id==='resend-form'){
+    await auth.resendConfirmation(formValue(form,'email').trim());
+    formMsg(form,'Se necessario, verrà inviato un nuovo link. Controlla la posta e lo spam.',false);return;
   }
   if(form.id==='login-form'){
-    await auth.login(formValue(form,'email').trim(),formValue(form,'password'));
-    try{await loadLocal();S.me=await rpc('garcon_me');await remember();}catch(err){auth.clear();S.me=null;throw err;}
-    S.error='';S.page='home';render();await sync();return;
+    S.registrationEmail=formValue(form,'email').trim();S.authMessage='';
+    try{await auth.login(S.registrationEmail,formValue(form,'password'));}
+    catch(err){if(err.code==='email_not_confirmed'||/email not confirmed/i.test(err.message))throw new Error('Conferma prima il tuo indirizzo e-mail. Puoi usare Reinvia conferma e-mail.');throw err;}
+    S.accessStatus='unknown';S.error='';S.page='home';S.loginMode='login';S.me=null;
+    await sync();return;
   }
   if(form.id==='create-form'){
     if(!navigator.onLine)throw new Error('Per creare una cena serve la connessione.');
@@ -297,9 +343,14 @@ async function submitForm(form){
     const n={id:existing?.id||crypto.randomUUID(),created_at:existing?.created_at||new Date().toISOString(),text,discussed:form.elements.discussed.checked};
     S.notes=[n,...S.notes.filter(x=>x.id!==n.id)];await db.put(key('notes'),S.notes);nav('notes');return;
   }
-  if(form.id==='member-form'){
-    await rpc('garcon_admin_link_account',{p_email:formValue(form,'email').trim(),p_name:formValue(form,'name').trim(),p_member_id:formValue(form,'member')||null});
-    S.memberList=await rpc('garcon_admin_member_list');render();await sync();return;
+  if(form.dataset.form==='approve'){
+    if(!S.me?.is_admin)throw new Error('Richiesto amministratore.');
+    const member=formValue(form,'member')||null,name=formValue(form,'name').trim();
+    if(!member&&!name)throw new Error('Inserisci il nome del nuovo partecipante oppure seleziona un profilo.');
+    const req=S.registrationList.find(r=>r.id===form.dataset.id);
+    if(!req||!confirm('Approvare '+req.email+' e consentire l’accesso al gruppo?'))return;
+    await rpc('garcon_admin_approve_registration',{p_auth_user_id:req.id,p_name:name,p_member_id:member});
+    await loadAdminUsers();render();await sync();return;
   }
   if(form.id==='edit-dinner-form'){
     const d=dinner(S.id);const cost=money(formValue(form,'cost'));
@@ -364,6 +415,8 @@ root.addEventListener('click',async ev=>{
   const {action,page,id,year}=b.dataset;
   try{
     if(action==='recover-mode'){S.loginMode='recover';S.error='';render();return;}
+    if(action==='register-mode'){S.loginMode='register';S.error='';render();return;}
+    if(action==='confirm-mode'){S.loginMode='confirm-email';S.error='';render();return;}
     if(action==='login-mode'){S.loginMode='login';S.recoveryToken=null;S.error='';render();return;}
     if(action==='nav'){nav(page);return;}
     if(action==='clear-filters'){S.archiveFilter={};render();return;}
@@ -388,7 +441,12 @@ root.addEventListener('click',async ev=>{
     if(action==='cancel-pending'){if(S.syncing)throw new Error('Attendi la fine della sincronizzazione.');if(confirm('Annullare il voto in attesa? La bozza resta sul telefono.')){delete S.pending[id];await savePending();nav('dinner',id);}return;}
     if(action==='stat'){nav('stat',id);return;}
     if(action==='annual-year'){nav('stat','year:'+year);return;}
-    if(action==='members'){S.memberList=await rpc('garcon_admin_member_list');nav('members');return;}
+    if(action==='members'||action==='refresh-registrations'){await loadAdminUsers();nav('members');return;}
+    if(action==='reject-registration'){
+      const req=S.registrationList.find(r=>r.id===id);
+      if(!req||!confirm('Rifiutare la registrazione di '+req.email+'? Potrai approvarla in seguito.'))return;
+      await rpc('garcon_admin_reject_registration',{p_auth_user_id:id});await loadAdminUsers();render();return;
+    }
     if(action==='unused'){nav('unused');return;}
     if(action==='edit-dinner'){nav('edit-dinner',id);return;}
     if(action==='admin-vote'){nav('admin-vote',id,b.dataset.member);return;}
@@ -422,7 +480,7 @@ root.addEventListener('click',async ev=>{
     if(action==='logout'){
       if(Object.keys(S.pending).length&&!confirm('Ci sono voti ancora da inviare. Uscire comunque? Saranno conservati per questo account.'))return;
       if(S.syncing)throw new Error('Attendi la fine della sincronizzazione.');
-      await db.del(key('snapshot'));await db.del(key('profile'));S.me=null;S.data=blank();S.notes=[];S.drafts={};S.pending={};S.last=null;S.error='';await auth.logout();render();return;
+      await db.del(key('snapshot'));await db.del(key('profile'));S.me=null;S.data=blank();S.notes=[];S.drafts={};S.pending={};S.last=null;S.error='';S.accessStatus='unknown';S.loginMode='login';S.authMessage='';S.memberList=[];S.registrationList=[];await auth.logout();render();return;
     }
   }catch(error){if(error.name!=='AbortError')alert(error.message||'Operazione non riuscita.');}
 });
@@ -438,7 +496,10 @@ async function init(){
     if(frag.get('type')==='recovery'&&frag.get('access_token')){
       S.recoveryToken=frag.get('access_token');history.replaceState(null,'',location.pathname+location.search);auth.clear();S.me=null;S.ready=true;render();return;
     }
-    if(frag.has('error')){history.replaceState(null,'',location.pathname+location.search);S.error='Link di recupero scaduto o non valido.';}
+    if(frag.get('type')==='signup'&&frag.get('access_token')){
+      history.replaceState(null,'',location.pathname+location.search);auth.clear();S.me=null;S.authMessage='E-mail confermata. Accedi per controllare l’approvazione.';S.ready=true;render();return;
+    }
+    if(frag.has('error')){history.replaceState(null,'',location.pathname+location.search);S.error='Link scaduto o non valido. Richiedine uno nuovo.';}
 
     if('serviceWorker' in navigator&&!globalThis.Capacitor?.isNativePlatform?.()){navigator.serviceWorker.register('./sw.js').catch(()=>{});}
     if(globalThis.Capacitor?.isNativePlatform?.())globalThis.Capacitor.Plugins.App?.addListener('backButton',()=>{if(S.me&&S.page!=='home')nav('home');else globalThis.Capacitor.Plugins.App.minimizeApp();});

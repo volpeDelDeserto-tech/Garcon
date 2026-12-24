@@ -1,7 +1,7 @@
 import {CONFIG} from './config.js';
 const SESSION_KEY='garcon.session.v1:'+CONFIG.url;
 export class ApiError extends Error {
-  constructor(message,status=0){super(message);this.name='ApiError';this.status=status;}
+  constructor(message,status=0,code=''){super(message);this.name='ApiError';this.status=status;this.code=code;}
 }
 function load(){try{return JSON.parse(localStorage.getItem(SESSION_KEY)||'null')}catch{return null}}
 let session=load(), refreshing=null, generation=0;
@@ -19,7 +19,7 @@ async function request(path,{method='POST',body,token}={}){
     response=await fetch(CONFIG.url+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),signal:controller.signal,cache:'no-store'});
     const raw=await response.text();let data=null;
     try{data=raw?JSON.parse(raw):null}catch{if(response.ok)throw new ApiError('Risposta non valida',response.status);}
-    if(!response.ok)throw new ApiError(data?.message||data?.msg||data?.error_description||('Errore HTTP '+response.status),response.status);
+    if(!response.ok)throw new ApiError(data?.message||data?.msg||data?.error_description||('Errore HTTP '+response.status),response.status,data?.error_code||data?.code||'');
     return data;
   }catch(e){if(e instanceof ApiError)throw e;throw new ApiError('Supabase non raggiungibile. Verifica la connessione.',0)}
   finally{clearTimeout(timeout)}
@@ -31,6 +31,14 @@ export const auth={
     const data=await request('/auth/v1/token?grant_type=password',{body:{email,password}});
     if(g!==generation)throw new ApiError('Accesso annullato');
     save(normalize(data));return session;
+  },
+  async signup(email,password,displayName){
+    // Non assumere che la risposta identifichi un nuovo account: Supabase può
+    // restituire una risposta offuscata quando l'e-mail è già in uso.
+    await request('/auth/v1/signup?redirect_to='+encodeURIComponent(CONFIG.webUrl),{body:{email,password,data:{display_name:displayName}}});
+  },
+  async resendConfirmation(email){
+    await request('/auth/v1/resend?redirect_to='+encodeURIComponent(CONFIG.webUrl),{body:{email,type:'signup'}});
   },
   async token(force=false){
     if(!session)throw new ApiError('Accesso richiesto',401);
@@ -56,6 +64,11 @@ export const auth={
   },
   async setRecoveredPassword(password,token){
     return request('/auth/v1/user',{method:'PUT',body:{password},token});
+  },
+  async endRecovery(token){
+    // Revoca le sessioni refresh dopo il cambio password; il token temporaneo
+    // resta soltanto in memoria e non viene scritto nel database locale.
+    await request('/auth/v1/logout?scope=global',{token});
   },
   clear(){generation++;save(null);},
   async logout(){

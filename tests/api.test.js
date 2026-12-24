@@ -56,3 +56,26 @@ test('recupero password: richieste senza token persistito',async()=>{
   assert.equal(called,2);assert.equal(auth.session(),null);
   assert(!JSON.stringify([...memory.values()]).includes('mock-recovery'));
 });
+test('registrazione e reinvio e-mail non salvano eventuali token nella memoria locale',async()=>{
+  const calls=[];
+  globalThis.fetch=async (url,options)=>{
+    calls.push({url,options});
+    assert.equal(new URL(url).searchParams.get('redirect_to'),CONFIG.webUrl);
+    assert(!options.headers.Authorization);
+    if(url.includes('/signup?')){
+      assert.deepEqual(JSON.parse(options.body),{email:user.email,password:'mock-password',data:{display_name:'Prova'}});
+      return json({user,access_token:'never-store-this',refresh_token:'never-store-this'});
+    }
+    assert(url.includes('/resend?'));
+    assert.deepEqual(JSON.parse(options.body),{email:user.email,type:'signup'});return json({});
+  };
+  await auth.signup(user.email,'mock-password','Prova');await auth.resendConfirmation(user.email);
+  assert.equal(calls.length,2);assert.equal(auth.session(),null);
+  assert(!JSON.stringify([...memory.values()]).includes('never-store-this'));
+});
+test('revoca globale sessioni con token temporaneo, non persistito',async()=>{
+  globalThis.fetch=async (url,options)=>{
+    assert(url.endsWith('/logout?scope=global'));assert.equal(options.headers.Authorization,'Bearer mock-recovery');return json({});
+  };
+  await auth.endRecovery('mock-recovery');assert.equal(auth.session(),null);
+});

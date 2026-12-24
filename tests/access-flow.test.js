@@ -1,0 +1,73 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import vm from 'node:vm';
+import * as domain from '../domain.js';
+import * as exportsModule from '../export.js';
+import * as stats from '../stats.js';
+import {CONFIG} from '../config.js';
+
+test('flusso registrazione, approvazione, protezione archivio e ripristino password (DOM e API simulati)',async()=>{
+  const admin={id:'a',display_name:'Andrea',is_admin:true,enabled:true,linked:true};
+  const member={id:'historical-b',display_name:'Marco',is_admin:false,enabled:true,linked:false};
+  const req={id:'auth-b',email:'marco@example.test',display_name:'Marco',verified:true,rejected:false};
+  let session=null,registered=false,approved=false,rejected=false,changed=false,revoked=false,resend=false,recovered=false,unauthorizedSnapshots=0;
+  let cache=new Map();
+  const auth={
+    session:()=>session,
+    clear:()=>{session=null;},
+    logout:async()=>{session=null;},
+    signup:async(email,password,name)=>{assert.equal(email,req.email);assert.equal(name,'Marco');assert.equal(password,'test1234');registered=true;},
+    resendConfirmation:async(email)=>{assert.equal(email,req.email);resend=true;},
+    recover:async(email,url)=>{assert.equal(email,req.email);assert.equal(url,CONFIG.webUrl);recovered=true;},
+    setRecoveredPassword:async(password,token)=>{assert.equal(password,'new-test1234');assert.equal(token,'mock-recovery');changed=true;},
+    endRecovery:async(token)=>{assert.equal(token,'mock-recovery');revoked=true;},
+    login:async(email,password)=>{assert.equal(password,'test1234');session={user:{id:email===req.email?req.id:'auth-a',email}};}
+  };
+  const rpc=async(name,args)=>{
+    const isAdmin=session?.user.id==='auth-a';
+    if(name==='garcon_access_status')return isAdmin?{status:'approved',profile:admin}:approved?{status:'approved',profile:member}:{status:rejected?'rejected':'pending'};
+    if(name==='garcon_snapshot'){
+      if(!isAdmin&&!approved){unauthorizedSnapshots++;throw new Error('dati riservati');}
+      return {catalog:{members:[admin,member],seasons:[],season_members:[],restaurants:[]},dinners:[]};
+    }
+    assert(isAdmin,'solo admin');
+    if(name==='garcon_admin_member_list')return [admin,{...member,linked:approved}];
+    if(name==='garcon_admin_registration_list')return registered&&!approved?[{...req,rejected}]:[];
+    if(name==='garcon_admin_reject_registration'){assert.equal(args.p_auth_user_id,req.id);rejected=true;return null;}
+    if(name==='garcon_admin_approve_registration'){assert.equal(args.p_auth_user_id,req.id);assert.equal(args.p_member_id,member.id);approved=true;return member.id;}
+    throw new Error('RPC inattesa: '+name);
+  };
+  const storage={get:async k=>cache.get(k),put:async(k,v)=>{cache.set(k,v);},del:async k=>{cache.delete(k);}};
+  const root={innerHTML:'',addEventListener(){}};
+  const document={querySelector:s=>s==='#app'?root:null,addEventListener(){},hidden:false};
+  const context=vm.createContext({document,window:{addEventListener(){},scrollTo(){}},navigator:{onLine:true},location:{hash:'',pathname:'/',search:'',href:CONFIG.webUrl},history:{replaceState(){}},confirm:()=>true,alert:()=>{},setInterval:()=>0,URL,URLSearchParams,console,structuredClone});
+  const code=(await readFile(new URL('../app.js',import.meta.url),'utf8'))+'\nexport {S,submitForm,sync,render,loadAdminUsers};';
+  const module=new vm.SourceTextModule(code,{context,identifier:'app.js'});
+  const dependencies={'./api.js':{auth,rpc,ApiError:Error},'./store.js':storage,'./config.js':{CONFIG},'./domain.js':domain,'./export.js':exportsModule,'./stats.js':stats};
+  await module.link(specifier=>{
+    const dep=dependencies[specifier];assert(dep,specifier);
+    return new vm.SyntheticModule(Object.keys(dep),function(){for(const key of Object.keys(dep))this.setExport(key,dep[key]);},{context,identifier:specifier});
+  });
+  await module.evaluate();
+  const {S,submitForm,sync,render,loadAdminUsers}=module.namespace;
+  const form=(id,fields={},dataset={})=>({id,dataset,elements:Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,{value:v}])),querySelector:()=>({innerHTML:''})});
+  await submitForm(form('register-form',{name:'Marco',email:req.email,password:'test1234',confirm:'test1234'}));
+  assert(registered);assert(root.innerHTML.includes('Controlla la tua e-mail'));
+  await submitForm(form('resend-form',{email:req.email}));assert(resend);
+  S.loginMode='login';
+  await submitForm(form('login-form',{email:req.email,password:'test1234'}));
+  assert.equal(S.me,null);assert(root.innerHTML.includes('In attesa di approvazione'));assert(!root.innerHTML.includes('Archivio</strong>'));
+  rejected=true;await sync();assert(root.innerHTML.includes('Richiesta non approvata'));
+  await auth.logout();S.me=null;
+  await submitForm(form('login-form',{email:'andrea@example.test',password:'test1234'}));
+  assert.equal(S.me.id,admin.id);await loadAdminUsers();S.page='members';render();assert(root.innerHTML.includes('Approva comunque'));
+  await submitForm(form('',{member:member.id,name:'Marco'},{form:'approve',id:req.id}));assert(approved);
+  await auth.logout();S.me=null;
+  await submitForm(form('login-form',{email:req.email,password:'test1234'}));
+  assert.equal(S.me.id,member.id);assert(root.innerHTML.includes('Ciao, Marco.'));assert.equal(unauthorizedSnapshots,0);
+  await auth.logout();S.me=null;S.loginMode='recover';
+  await submitForm(form('recover-form',{email:req.email}));assert(recovered);
+  S.recoveryToken='mock-recovery';render();assert(root.innerHTML.includes('Nuova password'));
+  await submitForm(form('reset-form',{password:'new-test1234',confirm:'new-test1234'}));assert(changed&&revoked);assert.equal(S.recoveryToken,null);assert(root.innerHTML.includes('Password aggiornata.'));
+});
