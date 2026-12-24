@@ -85,3 +85,138 @@ hr{border:0;border-top:1px solid var(--line);width:100%}
 [hidden]{display:none!important}.criterion-row{background:#29312b}.criterion-row .text-button{font-size:.82rem}.admin-section{margin-top:22px}
 
 [data-update-panel]:empty{display:none}.update-card{border-color:var(--sage)}.update-card .primary{margin-top:8px}
+
+/* ─── Garçon 0.7 · OSTERIA ───────────────────────────────────────────────
+   Mockup approved by the owner: true rustic artwork, functional HTML UI.
+   All assets and typography are local; no external font or image request. */
+@font-face{font-family:"Garcon Serif";src:url("./assets/fonts/playfair-regular.ttf") format("truetype");font-style:normal;font-weight:400;font-display:swap}
+@font-face{font-family:"Garcon Serif";src:url("./assets/fonts/playfair-bold.ttf") format("truetype");font-style:normal;font-weight:700;font-display:swap}
+@font-face{font-family:"Garcon Serif";src:url("./assets/fonts/playfair-italic.ttf") format("truetype");font-style:italic;font-weight:400;font-display:swap}
+:root{
+  --bg:#1b1714;--panel:#2c2520;--soft:#383029;
+  --text:#f4e7cd;--muted:#c5b7a4;--sage:#b7c798;--sage2:#849462;
+  --line:#695044;--error:#ffc0b0;--radius:15px;
+  --copper:#b27a4d;--serif:"Garcon Serif",Georgia,"Times New Roman",serif;
+}
+body{background:var(--bg);color:var(--text);overflow-x:hidden}
+h1,h2,.count,.brand-small{font-family:var(--serif)}
+h1,h2{letter-spacing:-.025em}
+h3{font-weight:650}
+.shell:not(.home-shell){background:linear-gradient(180deg,#221a15,#1b1714 190px);min-height:100dvh}
+.pagehead{padding-bottom:17px;border-bottom:1px solid var(--line);margin-bottom:20px;gap:12px}
+.back{color:var(--sage);min-height:38px}
+.card,.card-button,.secondary,.check{background:var(--panel);border-color:#6e5340}
+.card,.card-button{border-radius:15px;box-shadow:0 3px 9px #00000024}
+.card-button:hover,.secondary:hover{background:var(--soft)}
+input:not([type=checkbox]),select,textarea{background:#1d1814;border-color:#785d49;color:var(--text)}
+input::placeholder,textarea::placeholder{color:#ab9e8d}
+.primary{background:linear-gradient(145deg,#596b40,#43522e);color:#fff2d6;border-color:#91a06a;box-shadow:0 3px 9px #00000038}
+.primary:active{background:#3d4c2b}
+.secondary{color:var(--text)}
+.danger{border-color:#9c6254}
+.criterion-row{background:#332923}
+.chip{background:#222219;border-color:#817a58;color:var(--sage)}
+.callout{background:#241e19;border-color:#71543f}
+.callout.error{border-color:#99584b;color:var(--error)}
+.sync-btn,.subtle{border-color:#705642;color:var(--sage)}
+.dot.good{background:#9eaf63}
+.footer{border-color:var(--line)}
+.wordmark{font-family:var(--serif);font-style:normal;font-weight:700;letter-spacing:-.04em;color:var(--text)}
+.loading .wordmark{font-size:clamp(42px,12vw,65px)}
+/* Full-screen Home. The image contains ONLY brick/ivy/lamp/iron texture. */
+.home-shell{
+  --home-gutter:clamp(15px,4.35vw,25px);
+  width:100%;max-width:560px;min-height:100dvh;margin:0 auto;
+  padding:0 var(--home-gutter) calc(20px + env(safe-area-inset-bottom));
+  display:flex;flex-direction:column;
+  background-color:#1d1915;
+  background-image:url("./assets/rustic-wall.webp");
+  background-position:center top;background-repeat:no-repeat;background-size:100% auto;
+}
+.rustic-brand{
+  display:flex;flex-direction:column;align-items:center;text-align:center;
+  padding-top:max(clamp(38px,6.6vh,68px),calc(env(safe-area-inset-top) + 8px));
+  gap:3px;position:relative;min-width:0;
+  color:#f4e7cd;text-shadow:0 2px 6px #000b;
+}
+.brand-ornament{display:flex;align-items:center;justify-content:center;gap:12px;width:55%;max-width:230px}
+.brand-ornament::before,.brand-ornament::after{content:"";height:1.5px;background:#eddec1;flex:1;box-shadow:0 1px 3px #0007}
+.ui-icon{display:block;width:52px;height:52px;object-fit:contain;flex-shrink:0;pointer-events:none;filter:drop-shadow(0 1px 1px #0008)}
+.brand-ornament .ui-icon{width:37px;height:37px;transform:rotate(26deg)}
+.rustic-brand .wordmark{font:700 clamp(49px,15vw,83px)/1.04 var(--serif);letter-spacing:-.057em;margin-top:1px}
+.brand-tagline{display:flex;align-items:center;justify-content:center;gap:10px;font:400 italic clamp(15px,4vw,22px)/1.5 var(--serif);white-space:nowrap;letter-spacing:.015em}
+.brand-tagline::before,.brand-tagline::after{content:"";width:clamp(14px,5vw,36px);height:1px;background:#e6d3ac}
+.home-content{display:flex;flex-direction:column;gap:clamp(15px,2.4vh,24px);margin-top:clamp(34px,6.5vh,65px);width:100%;min-width:0}
+.home-greeting{
+  color:#f6e8cd;font:700 clamp(27px,8.5vw,46px)/1.22 var(--serif);
+  text-align:center;letter-spacing:-.045em;overflow-wrap:anywhere;text-wrap:balance;
+  text-shadow:0 2px 6px #000a;margin:0 0 2px
+}
+.home-main-action,.home-tile{
+  -webkit-tap-highlight-color:transparent;position:relative;width:100%;min-width:0;
+  color:#f5e7cc;cursor:pointer;text-shadow:0 1px 2px #0009;
+  box-shadow:inset 0 1px 1px #ffffff38,inset 0 -2px 3px #0004,0 5px 12px #0008;
+  transition:filter .15s,transform .15s;overflow:hidden;
+}
+.home-main-action:active,.home-tile:active{transform:translateY(2px);filter:brightness(.93)}
+.home-main-action:focus-visible,.home-tile:focus-visible,.home-sync:focus-visible{outline:2px solid #d5e0a9;outline-offset:3px}
+.home-main-action{
+  display:grid;grid-template-columns:clamp(34px,11vw,57px) minmax(0,1fr) 21px;align-items:center;gap:clamp(6px,2.4vw,14px);
+  min-height:clamp(72px,10.6vh,99px);padding:12px clamp(13px,3.8vw,22px);
+  border:1.5px solid #8a9b69;border-bottom-color:#4b562c;border-radius:clamp(13px,3.5vw,22px);
+  background-color:#53633b;
+  background-image:linear-gradient(135deg,#79864fdf,#4a592ee8),url("./assets/rustic-wall.webp");
+  background-size:cover,100% auto;background-position:center,bottom;
+}
+.home-main-action .ui-icon{width:100%;height:auto;aspect-ratio:1}
+.home-action-copy{display:grid;gap:3px;text-align:center;min-width:0}
+.home-action-copy strong{font:700 clamp(21px,6.6vw,34px)/1.18 var(--serif);letter-spacing:-.022em;overflow-wrap:normal}
+.home-detail{font:500 clamp(11px,3vw,13px)/1.3 system-ui,sans-serif;color:#f0e5c7}
+.home-chevron{font:400 2.4rem/.9 system-ui,sans-serif;color:#f2e5c9;text-align:center;margin-top:-3px}
+.home-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(11px,3.1vw,17px)}
+.home-tile{
+  min-height:clamp(117px,16.3vh,168px);padding:15px 6px 12px;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:clamp(9px,1.4vh,15px);
+  border:1.5px solid #a16a42;border-top-color:#c69062;border-left-color:#b67e50;
+  border-radius:clamp(12px,3.2vw,19px);
+  background-color:#302720;
+  background-image:radial-gradient(ellipse at 2% 2%,#9c572c45,transparent 35%),linear-gradient(148deg,#7a624b44,#251d1745),url("./assets/rustic-wall.webp");
+  background-position:center,center,bottom;background-repeat:no-repeat;background-size:cover,cover,100% auto;
+}
+.home-tile .ui-icon{width:clamp(39px,12vw,64px);height:clamp(39px,12vw,64px)}
+.home-tile-label{font:700 clamp(18px,5.75vw,28px)/1.2 var(--serif);letter-spacing:-.026em;text-align:center;overflow-wrap:anywhere}
+.home-footer{
+  display:flex;align-items:center;justify-content:center;gap:clamp(9px,3.7vw,22px);flex-wrap:wrap;
+  margin-top:auto;padding-top:clamp(26px,5vh,46px);
+  color:#eee0c6;font:400 clamp(14px,4.2vw,20px)/1.4 var(--serif)
+}
+.home-footer .dot{width:12px;height:12px;flex-shrink:0;margin-right:2px}
+.home-footer .dot.good{background:#a1b35e;box-shadow:0 0 0 1px #bac87a22}
+.footer-divider{height:24px;width:1px;background:#b9a98b}
+.home-sync{font:inherit;text-decoration:underline;text-underline-offset:4px;color:#e8d9ad;background:transparent;border:0;padding:8px 2px;min-height:44px}
+.home-shell [data-update-panel]:not(:empty){margin-bottom:0}
+.home-shell .update-card{text-align:left}
+.rustic-login{
+  max-width:560px;min-height:100dvh;
+  background-color:#1d1915;background-image:linear-gradient(180deg,transparent 13%,#1d1915b5 39%,#1d1915 67%),url("./assets/rustic-wall.webp");
+  background-position:center top;background-size:100% auto;background-repeat:no-repeat;
+  padding:22px clamp(18px,5vw,32px) calc(26px + env(safe-area-inset-bottom));gap:24px;justify-content:flex-start
+}
+.rustic-login .rustic-brand{padding-top:max(clamp(25px,4vh,45px),calc(env(safe-area-inset-top) + 8px))}
+.rustic-login .card{background:#28211bef;border:1px solid #806049}
+.rustic-login .wordmark{font-size:clamp(49px,15vw,77px)}
+@media(max-height:700px) and (max-width:560px){
+  .rustic-brand{padding-top:max(27px,calc(env(safe-area-inset-top) + 8px))}
+  .brand-ornament .ui-icon{width:29px;height:29px}
+  .home-content{margin-top:27px;gap:13px}
+  .home-main-action{min-height:64px}
+  .home-tile{min-height:108px;padding:11px 6px;gap:8px}
+  .home-tile .ui-icon{width:40px;height:40px}
+  .home-footer{padding-top:19px}
+}
+@media(min-width:561px){
+  .home-shell{min-height:100dvh;padding-top:0}
+  .home-content{margin-top:43px}
+  .home-main-action{min-height:93px}
+  .home-tile{min-height:155px}
+}
+@media(prefers-reduced-motion:reduce){.home-tile,.home-main-action{transition:none}}

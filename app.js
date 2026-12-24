@@ -133,7 +133,7 @@ async function checkUpdates(manual=false){
   return updateTask;
 }
 function loginHtml(){
-  const intro='<main class="login"><div class="intro"><div class="wordmark">Garçon<span>.</span></div><p class="muted">Le nostre cene</p></div>';
+  const intro='<main class="login rustic-login">'+rusticBrand();
   const emailField=(value='')=>field('E-mail','<input name="email" type="email" required maxlength="254" autocomplete="username" value="'+e(value)+'">');
   const passwordFields=()=>field('Password','<input name="password" type="password" minlength="8" required autocomplete="new-password">')+field('Conferma password','<input name="confirm" type="password" minlength="8" required autocomplete="new-password">');
   const version=updatePanel('login')+'<div class="small muted">Versione '+CONFIG.version+'</div></main>';
@@ -148,12 +148,21 @@ function loginHtml(){
   }
   return intro+'<section class="card"><h2>Accedi</h2><form id="login-form" class="stack">'+emailField(S.registrationEmail)+field('Password','<input name="password" type="password" required autocomplete="current-password">')+'<div id="form-msg">'+notice(S.error,'error')+notice(S.authMessage,'ok')+'</div><button class="primary" type="submit">Entra</button>'+btn('Password dimenticata?','recover-mode','text-button')+btn('Crea account','register-mode','secondary')+btn('Reinvia conferma e-mail','confirm-mode','text-button')+'</form></section><p class="small muted">Accesso riservato ai partecipanti autorizzati. Per il primo accesso serve Internet.</p>'+version;
 }
+// The brand artwork is a local backdrop; every label and control is HTML.
+const uiIcon=(name,cls='')=>'<img class="ui-icon '+cls+'" src="./assets/ui/'+name+'.png" alt="" aria-hidden="true" draggable="false">';
+function rusticBrand(){
+  return '<header class="rustic-brand"><div class="brand-ornament" aria-hidden="true">'+uiIcon('fork')+'</div><div class="wordmark">Garçon</div><div class="brand-tagline">Le nostre cene</div></header>';
+}
 function homeHtml(){
   const open=S.data.dinners.filter(d=>!d.published_at);
   const own=open.filter(d=>d.attendees?.some(a=>a.member_id===S.me.id));
   const pending=own.filter(d=>!d.my_ballot&&!S.pending[d.id]).length;
-  return '<header class="brand"><div class="wordmark">Garçon<span>.</span></div><div class="mini-mark" aria-label="Garçon">G</div></header><div class="intro"><p class="eyebrow">Le nostre cene</p><h1>Ciao, '+e(S.me.display_name)+'.</h1></div><section class="spaced">'+updatePanel('home')+'<button class="hero" data-action="nav" data-page="after"><div class="hero-top"><span class="icon">♢</span><span class="arrow">↗</span></div><div><h2>Dopo la cena</h2><p>'+(pending?e(pending+' '+(pending===1?'cena da valutare':'cene da valutare')):open.length?e(open.length+' '+(open.length===1?'cena in corso':'cene in corso')):'Inserisci e condividi la valutazione')+'</p></div></button><div class="grid">'+
-  [['archive','▤','Archivio'],['stats','▥','Statistiche'],['notes','✎','Note personali'],['settings','⚙','Impostazioni']].map(([page,icon,label])=>'<button class="tile" data-action="nav" data-page="'+page+'"><span class="icon">'+icon+'</span><span class="row"><strong>'+label+'</strong><span class="arrow muted">›</span></span></button>').join('')+'</div>'+(S.error?notice(S.error,'error'):'')+'</section>'+footer();
+  const detail=pending?pending+' '+(pending===1?'cena da valutare':'cene da valutare'):open.length?open.length+' '+(open.length===1?'cena in corso':'cene in corso'):'';
+  const tiles=[['archive','book','Archivio ristoranti','Archivio<br>ristoranti'],['stats','chart','Statistiche','Statistiche'],['notes','notes','Note personali','Note<br>personali'],['settings','gear','Impostazioni','Impostazioni']];
+  return rusticBrand()+'<section class="home-content"><h1 class="home-greeting">Ciao, '+e(S.me.display_name)+'.</h1>'+updatePanel('home')+
+    '<button class="home-main-action" data-action="nav" data-page="after">'+uiIcon('utensils')+'<span class="home-action-copy"><strong>Valuta ristorante</strong>'+(detail?'<span class="home-detail">'+e(detail)+'</span>':'')+'</span><span class="home-chevron" aria-hidden="true">›</span></button>'+
+    '<nav class="home-grid" aria-label="Menu principale">'+tiles.map(([page,icon,label,display])=>'<button class="home-tile" data-action="nav" data-page="'+page+'" aria-label="'+label+'">'+uiIcon(icon)+'<span class="home-tile-label">'+display+'</span></button>').join('')+'</nav>'+
+    (S.error?notice(S.error,'error'):'')+'</section><footer class="home-footer" aria-label="Sincronizzazione"><span class="status" role="status"><i class="dot '+(statusGood()?'good':'')+'"></i><span id="sync-status">'+e(statusText())+'</span></span><span class="footer-divider" aria-hidden="true"></span><button class="home-sync" data-action="sync" '+(S.syncing?'disabled':'')+'>Aggiorna</button></footer>';
 }
 function dinnerCard(d){
   const count=(d.attendees||[]).filter(a=>a.received).length;
@@ -162,7 +171,7 @@ function dinnerCard(d){
 function afterHtml(){
   const open=S.data.dinners.filter(d=>!d.published_at);
   const ss=S.data.catalog.seasons;
-  return title('Dopo la cena')+'<div class="stack">'+(ss.length?btn('＋  Nuova cena','create-select'):notice(S.me.is_admin?'Configura prima un anno nelle impostazioni.':'L’amministratore deve ancora configurare l’anno.'))+(open.length?open.map(dinnerCard).join(''):empty('Nessuna cena in corso','Le nuove cene compariranno qui dopo la creazione.'))+'</div>';
+  return title('Valuta ristorante')+'<div class="stack">'+(ss.length?btn('＋  Nuova cena','create-select'):notice(S.me.is_admin?'Configura prima un anno nelle impostazioni.':'L’amministratore deve ancora configurare l’anno.'))+(open.length?open.map(dinnerCard).join(''):empty('Nessuna cena in corso','Le nuove cene compariranno qui dopo la creazione.'))+'</div>';
 }
 function createSelectHtml(){
   return title('Nuova cena','Seleziona l’anno della valutazione.')+'<div class="stack">'+S.data.catalog.seasons.map(s=>'<button class="card-button" data-action="create" data-year="'+s.year+'"><div class="row"><h2>'+s.year+'</h2><span class="arrow">›</span></div></button>').join('')+'</div>';
@@ -207,7 +216,7 @@ function archiveRows(){
 function archiveHtml(){
   const f=S.archiveFilter,items=S.data.dinners.filter(d=>d.published_at),themes=[...new Set(items.map(d=>d.theme).filter(Boolean))].sort();
   const select=(name,label,opts)=>field(label,'<select data-filter="'+name+'">'+option('','Tutti',!f[name])+opts.map(([v,t])=>option(v,t,String(v)===String(f[name]))).join('')+'</select>');
-  return title('Archivio','Le cene concluse')+'<div class="stack"><input data-filter="q" value="'+e(f.q||'')+'" placeholder="Cerca ristorante, tema o anno" type="search" aria-label="Cerca nell’archivio"><details class="card" '+(Object.keys(f).some(k=>k!=='q'&&f[k])?'open':'')+'><summary>Filtri e ordinamento</summary><div class="stack">'+select('year','Anno',S.data.catalog.seasons.map(y=>[y.year,y.year]))+select('organizer','Scelto da',S.data.catalog.members.map(m=>[m.id,m.display_name]))+select('theme','Tema',themes.map(t=>[t,t]))+['minCost','maxCost','minScore'].map((k,i)=>field(['Costo minimo (€)','Costo massimo (€)','Punteggio storico minimo / 30'][i],'<input data-filter="'+k+'" type="number" min="0" '+(i===2?'max="30"':'')+' step="0.01" value="'+e(f[k]??'')+'">')).join('')+field('Ordina per','<select data-filter="order">'+[['','Data (più recenti)'],['score','Punteggio storico'],['cost','Costo crescente']].map(([v,t])=>option(v,t,(f.order||'')===v)).join('')+'</select>')+btn('Azzera filtri','clear-filters','secondary')+'</div></details><div class="stack" id="archive-results">'+archiveRows()+'</div></div>';
+  return title('Archivio ristoranti','Le cene concluse')+'<div class="stack"><input data-filter="q" value="'+e(f.q||'')+'" placeholder="Cerca ristorante, tema o anno" type="search" aria-label="Cerca nell’archivio"><details class="card" '+(Object.keys(f).some(k=>k!=='q'&&f[k])?'open':'')+'><summary>Filtri e ordinamento</summary><div class="stack">'+select('year','Anno',S.data.catalog.seasons.map(y=>[y.year,y.year]))+select('organizer','Scelto da',S.data.catalog.members.map(m=>[m.id,m.display_name]))+select('theme','Tema',themes.map(t=>[t,t]))+['minCost','maxCost','minScore'].map((k,i)=>field(['Costo minimo (€)','Costo massimo (€)','Punteggio storico minimo / 30'][i],'<input data-filter="'+k+'" type="number" min="0" '+(i===2?'max="30"':'')+' step="0.01" value="'+e(f[k]??'')+'">')).join('')+field('Ordina per','<select data-filter="order">'+[['','Data (più recenti)'],['score','Punteggio storico'],['cost','Costo crescente']].map(([v,t])=>option(v,t,(f.order||'')===v)).join('')+'</select>')+btn('Azzera filtri','clear-filters','secondary')+'</div></details><div class="stack" id="archive-results">'+archiveRows()+'</div></div>';
 }
 function statsHtml(){
   const items=S.data.dinners.filter(d=>d.published_at);const withCost=items.filter(d=>d.cost_per_person!=null);
@@ -306,7 +315,7 @@ function render(){
     case 'archive':html=archiveHtml();break;case 'stats':html=statsHtml();break;case 'stat':html=statHtml(S.id);break;
     case 'notes':html=notesHtml();break;case 'note-edit':html=noteEditHtml();break;
     case 'members':html=adminMembersHtml();break;case 'unused':html=unusedHtml();break;case 'edit-dinner':html=editDinnerHtml();break;case 'admin-vote':html=adminVoteHtml();break;case 'settings':html=settingsHtml();break;case 'rules':html=rulesHtml();break;case 'year':html=yearHtml();break;
-    default:root.innerHTML='<main class="shell">'+homeHtml()+'</main>';return;
+    default:root.innerHTML='<main class="shell home-shell">'+homeHtml()+'</main>';return;
   }
   root.innerHTML='<main class="shell">'+html+footer()+'</main>';
 }

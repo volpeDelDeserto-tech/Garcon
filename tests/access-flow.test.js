@@ -40,7 +40,7 @@ test('flusso registrazione, approvazione, protezione archivio e ripristino passw
     throw new Error('RPC inattesa: '+name);
   };
   const storage={get:async k=>cache.get(k),put:async(k,v)=>{cache.set(k,v);},del:async k=>{cache.delete(k);}};
-  const root={innerHTML:'',addEventListener(){}};
+  const listeners={};const root={innerHTML:'',addEventListener(name,fn){listeners[name]=fn;}};
   const document={querySelector:s=>s==='#app'?root:null,addEventListener(){},hidden:false};
   const context=vm.createContext({document,window:{addEventListener(){},scrollTo(){}},navigator:{onLine:true},location:{hash:'',pathname:'/',search:'',href:CONFIG.webUrl},history:{replaceState(){}},confirm:()=>true,alert:()=>{},setInterval:()=>0,URL,URLSearchParams,console,structuredClone});
   const code=(await readFile(new URL('../app.js',import.meta.url),'utf8'))+'\nexport {S,submitForm,sync,render,loadAdminUsers};';
@@ -58,7 +58,7 @@ test('flusso registrazione, approvazione, protezione archivio e ripristino passw
   await submitForm(form('resend-form',{email:req.email}));assert(resend);
   S.loginMode='login';
   await submitForm(form('login-form',{email:req.email,password:'test1234'}));
-  assert.equal(S.me,null);assert(root.innerHTML.includes('In attesa di approvazione'));assert(!root.innerHTML.includes('Archivio</strong>'));
+  assert.equal(S.me,null);assert(root.innerHTML.includes('In attesa di approvazione'));assert(!root.innerHTML.includes('class="home-shell"'));assert(!root.innerHTML.includes('data-page="archive"'));
   rejected=true;await sync();assert(root.innerHTML.includes('Richiesta non approvata'));
   await auth.logout();S.me=null;
   await submitForm(form('login-form',{email:'andrea@example.test',password:'test1234'}));
@@ -67,6 +67,19 @@ test('flusso registrazione, approvazione, protezione archivio e ripristino passw
   await auth.logout();S.me=null;
   await submitForm(form('login-form',{email:req.email,password:'test1234'}));
   assert.equal(S.me.id,member.id);assert(root.innerHTML.includes('Ciao, Marco.'));assert.equal(unauthorizedSnapshots,0);
+  assert(root.innerHTML.includes('home-shell'));assert(root.innerHTML.includes('Valuta ristorante'));
+  assert(!root.innerHTML.includes('Dopo la cena'));assert.equal((root.innerHTML.match(/class="home-tile"/g)||[]).length,4);
+  // All five Home menus still reach their real app pages.
+  for(const [page,label] of [['after','Valuta ristorante'],['archive','Archivio ristoranti'],['stats','Statistiche'],['notes','Note personali'],['settings','Impostazioni']]){
+    assert(root.innerHTML.includes('data-page="'+page+'"'));
+    await listeners.click({target:{closest:()=>({dataset:{action:'nav',page},disabled:false})}});
+    assert.equal(S.page,page);assert(root.innerHTML.includes('<h1>'+label+'</h1>'));
+    await listeners.click({target:{closest:()=>({dataset:{action:'nav',page:'home'},disabled:false})}});
+  }
+  // Update panel support and footer action are retained on the redesigned home.
+  assert(root.innerHTML.includes('id="sync-status"'));assert(root.innerHTML.includes('data-action="sync"'));
+  S.me={...member,display_name:'<Nome & prova>'};render();assert(root.innerHTML.includes('Ciao, &lt;Nome &amp; prova&gt;.'));S.me=member;render();
+
   await auth.logout();S.me=null;S.loginMode='recover';
   await submitForm(form('recover-form',{email:req.email}));assert(recovered);
   S.recoveryToken='mock-recovery';render();assert(root.innerHTML.includes('Nuova password'));
