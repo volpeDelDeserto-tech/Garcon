@@ -1,12 +1,22 @@
 name: Genera APK Android
 on:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Pubblica anche la Release per distribuire l’APK agli amici'
+        type: boolean
+        default: true
 permissions:
   contents: read
+concurrency:
+  group: garcon-android-release
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -16,6 +26,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Verifica versione
+        id: version
+        run: |
+          VERSION="$(node scripts/verify-version.mjs)"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
       - name: Dipendenze e test
         run: |
           npm install --no-audit --no-fund
@@ -48,10 +63,42 @@ jobs:
           BT="$ANDROID_HOME/build-tools/35.0.0"
           "$BT/zipalign" -f -p 4 android/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/garcon-aligned.apk"
           mkdir -p dist
-          "$BT/apksigner" sign --ks "$RUNNER_TEMP/garcon.p12" --ks-key-alias garcon --ks-pass env:GARCON_KEYSTORE_PASSWORD --key-pass env:GARCON_KEYSTORE_PASSWORD --out dist/Garcon_0_5.apk "$RUNNER_TEMP/garcon-aligned.apk"
-          "$BT/apksigner" verify --verbose dist/Garcon_0_5.apk
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/garcon.p12" --ks-key-alias garcon --ks-pass env:GARCON_KEYSTORE_PASSWORD --key-pass env:GARCON_KEYSTORE_PASSWORD --out dist/Garcon.apk "$RUNNER_TEMP/garcon-aligned.apk"
+          "$BT/apksigner" verify --verbose dist/Garcon.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: Garcon_0_5_APK
-          path: dist/Garcon_0_5.apk
+          name: Garcon_${{ steps.version.outputs.version }}_APK
+          path: dist/Garcon.apk
           if-no-files-found: error
+  publish:
+    needs: build
+    if: ${{ inputs.publish_release && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Garcon_${{ needs.build.outputs.version }}_APK
+          path: dist
+      - name: Pubblica su GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          test -s dist/Garcon.apk
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "La Release $tag esiste già. Non sostituisco un APK pubblicato: incrementa la versione oppure compila senza pubblicare." >&2
+            exit 1
+          fi
+          if gh api "repos/$GH_REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo "Il tag $tag esiste già. Controllalo prima di pubblicare." >&2
+            exit 1
+          fi
+          gh release create "$tag" dist/Garcon.apk --target "$GITHUB_SHA" --draft --title "Garçon $VERSION" --notes "APK Android firmato. Installa sopra la versione precedente per mantenere i dati locali."
+          gh release edit "$tag" --draft=false --latest
+          echo "### Garçon $VERSION pubblicata" >> "$GITHUB_STEP_SUMMARY"
+          echo "https://github.com/$GH_REPO/releases/tag/$tag" >> "$GITHUB_STEP_SUMMARY"
