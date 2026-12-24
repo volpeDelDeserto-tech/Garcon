@@ -6,3 +6,112 @@
 @media(max-width:850px){.restaurant-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.filters{grid-template-columns:repeat(2,minmax(0,1fr))}.detail-grid{grid-template-columns:1fr}}
 @media(max-width:560px){.header-inner{padding:12px 16px;flex-wrap:wrap;gap:8px}.wordmark{font-size:1.7rem}.nav{width:100%;justify-content:space-between;gap:2px}.nav button{padding:8px 7px;font-size:.78rem}.hero-inner{padding:35px 17px;min-height:197px}.hero p{font-size:.92rem}.main{padding:21px 16px 40px;gap:17px}.restaurant-grid{grid-template-columns:1fr}.filters{gap:9px}.filters .search{grid-column:1/-1}.filters .sort{grid-column:1/-1}.card{padding:15px}.rname{font-size:1.3rem}.score{font-size:1.55rem}.pagefooter{padding:18px 16px 30px}.compare-strip{font-size:.85rem}.rank-value{font-size:.85rem}.rank-pos{width:19px}.rank-row{gap:8px}}
 #compare-strip:empty{display:none}
+
+/* Osteria: la guida pubblica riprende i materiali e gli asset di Garçon. */
+@font-face{font-family:Playfair;src:url('../assets/fonts/playfair-bold.ttf');font-weight:700;font-display:swap}
+:root{
+  --bg:#1b1714;--panel:#2c2520;--soft:#383029;--line:#765541;
+  --text:#f4e7cd;--muted:#c5b7a4;--sage:#b7c798;--copper:#d4a271;
+}
+body{
+  background-color:var(--bg);
+  background-image:linear-gradient(180deg,rgba(26,21,17,.64) 0%,rgba(27,23,20,.89) 340px,#1b1714 780px),url('./rustic-wide.webp');
+  background-size:100% 780px,100% auto;background-position:top center;background-repeat:no-repeat;
+}
+.header{
+  background:linear-gradient(165deg,#3a3028,#211b17 60%,#1b1714);
+  border-bottom:1px solid #a47752;
+  box-shadow:inset 0 1px 0 #ffffff15,0 4px 14px #0007;
+}
+.header-inner{min-height:74px;padding-top:10px;padding-bottom:10px}
+.wordmark{font-family:Playfair,Georgia,serif;font-weight:700;letter-spacing:-.055em;font-size:2.4rem;text-shadow:0 2px 6px #000a}
+.nav{gap:9px}
+.nav button{
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:46px;
+  padding:9px 13px;
+  background:linear-gradient(145deg,#49392c,#2d2520 78%);border:1px solid #95633f;
+  border-top-color:#bd895e;border-radius:10px;color:var(--text);font-family:Playfair,Georgia,serif;
+  font-weight:700;font-size:.95rem;
+  text-shadow:0 1px 3px #000a;box-shadow:inset 0 1px 1px #ffffff20,inset 0 -2px 3px #0004,0 3px 7px #0005;
+}
+.nav button.active{
+  background:linear-gradient(145deg,#66774a,#43522e);border-color:#9caa78;color:#fff4dc;
+}
+.nav button:hover{background:linear-gradient(145deg,#624a38,#3d3027)}
+.nav button.active:hover{background:linear-gradient(145deg,#708251,#53633b)}
+.nav-icon{display:block;width:24px;height:24px;object-fit:contain;filter:drop-shadow(0 1px 2px #0007);flex:0 0 auto;}
+.hero{
+  /* The panoramic art has the lit lamp at the right and text space at the left. */
+  background-color:#44291e;
+  background-image:linear-gradient(90deg,rgba(24,18,14,.77) 0%,rgba(24,18,14,.48) 45%,rgba(24,18,14,.04) 74%),linear-gradient(0deg,#1b1714 0%,rgba(27,23,20,0) 28%),url('./rustic-wide.webp');
+  background-size:100% 100%,100% 100%,cover;
+  background-position:center,center,center top;
+  background-repeat:no-repeat;
+  border-bottom:1px solid #76513a;
+  box-shadow:inset 0 -1px 0 #0006;
+}
+.hero-inner{min-height:clamp(330px,31vw,440px);padding:56px 24px 48px;gap:15px;align-content:center}
+.hero h1{max-width:680px;color:#fff0d6;font-size:clamp(2.6rem,4.2vw,4.1rem);font-weight:700;letter-spacing:-.034em;text-shadow:0 2px 10px #000e;line-height:1.13}
+.hero .eyebrow{color:#f3d9b8;text-shadow:0 2px 5px #000b}
+.hero p:not(.eyebrow){color:#fff1d9;max-width:492px;text-shadow:0 2px 5px #000d;font-size:1.04rem}
+.main{gap:20px;padding-top:24px}
+.filters{
+  padding:15px 16px;border:1px solid #8e6549;border-radius:14px;
+  background:linear-gradient(145deg,#392d24,#261f1a);
+  box-shadow:inset 0 1px 0 #ffffff12,0 5px 16px #0006;
+}
+.field{color:#d5c6ae}
+input,select{background:#1d1814;border-color:#88634a;color:var(--text)}
+input::placeholder{color:#aa9d8b}
+.card{
+  background:linear-gradient(155deg,#382d25,#2a231d 52%,#251e19);
+  border:1px solid #7d5b43;border-top-color:#a07856;
+  box-shadow:inset 0 1px 0 #ffffff12,0 4px 10px #0004;
+}
+h2,.rname{color:#fae8cc}
+.card .score,.summary .big,.metric strong,.rank-value{color:#c6d6a1}
+.btn,.compare-btn{
+  background:linear-gradient(145deg,#49372a,#2e251e);
+  border-color:#91633f;border-top-color:#b88860;color:#f4e7cd;
+  box-shadow:inset 0 1px 0 #ffffff15,0 2px 6px #0004;
+}
+.btn.primary,.compare-btn[aria-pressed=true],.tabs .active{
+  background:linear-gradient(145deg,#677849,#43532e);border-color:#9aaa76;color:#fff3d8;
+}
+.btn.primary:hover,.compare-btn[aria-pressed=true]:hover{background:linear-gradient(145deg,#788957,#53633b);color:#fff3d8}
+.empty{
+  background:radial-gradient(ellipse at 50% 0%,#362b21 0%,#211b17 75%);
+  border:1px solid #71523d;box-shadow:inset 0 1px 0 #ffffff0d; 
+}
+.note{border-left-color:#b78b60;background:#2c241d;box-shadow:0 2px 6px #0002}
+.pagehead,.detail-head{text-shadow:0 2px 5px #0009}
+@media(max-width:850px){
+  .header-inner{padding-inline:19px}
+  .nav button{padding-inline:9px}
+  .nav-icon{width:21px;height:21px}
+}
+@media(max-width:640px){
+  /* The original vertical mobile asset has a lamp on the left and ivy on the right. */
+  body{
+    background-image:linear-gradient(180deg,rgba(27,23,20,.55),#1b1714 500px),url('../assets/rustic-wall.webp');
+    background-size:100% 500px,100% auto;
+  }
+  .header-inner{padding:9px 14px 11px;gap:9px;min-height:auto;flex-wrap:wrap;justify-content:center}
+  .wordmark{font-size:2.15rem}
+  .nav{width:100%;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+  .nav button{padding:6px 2px 7px;gap:3px;flex-direction:column;min-width:0;font-size:clamp(.72rem,2.95vw,.88rem);white-space:nowrap;min-height:50px;border-radius:9px}
+  .nav-icon{width:21px;height:21px}
+  .hero{
+    background-image:linear-gradient(180deg,rgba(25,19,15,0) 20%,rgba(24,19,15,.20) 50%,rgba(27,23,20,.78) 90%,#1b1714 100%),url('../assets/rustic-wall.webp');
+    background-size:100% 100%,100% auto;background-position:center,center top;
+    background-repeat:no-repeat;background-color:#1d1915;
+  }
+  .hero-inner{min-height:290px;padding:91px 18px 26px;gap:8px;align-content:end;text-align:center;justify-items:center;}
+  .hero h1{font-size:clamp(2.05rem,7.2vw,2.8rem);line-height:1.16;max-width:100%}
+  .hero .eyebrow{letter-spacing:.11em;font-size:.69rem}
+  .hero p:not(.eyebrow){font-size:.92rem;max-width:390px;line-height:1.45}
+  .main{padding-top:17px;gap:16px}
+  .filters{padding:11px;gap:10px}
+  .nav button span{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+}
+@media(max-width:360px){.hero-inner{min-height:269px;padding-top:79px}.header-inner{padding-inline:9px}.main{padding-inline:12px}.nav button{font-size:.71rem}}

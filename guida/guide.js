@@ -5,7 +5,7 @@ const e=v=>String(v??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt
 const date=s=>s?new Date(s+'T12:00:00').toLocaleDateString('it-IT',{day:'numeric',month:'short',year:'numeric'}):'—';
 const state={rows:[],loaded:false,error:false,loading:false,filter:{q:'',category:'',price:'',sort:'score'},metric:'score',selected:new Set(),updated:null};
 let chartSpecs=[],disposers=[],request=null,detailReturn='ristoranti',lastPage=null;
-const navItems=[['ristoranti','Ristoranti'],['classifiche','Classifiche'],['statistiche','Statistiche'],['chi-siamo','Chi siamo']];
+const navItems=[['ristoranti','Ristoranti','fork'],['classifiche','Classifiche','book'],['statistiche','Statistiche','chart'],['chi-siamo','Chi siamo','notes']];
 function route(){
   const [page,id]=location.hash.slice(1).split('/');
   return ['ristoranti','classifiche','statistiche','chi-siamo','ristorante','confronto'].includes(page)?{page,id}:{page:'ristoranti'};
@@ -19,7 +19,7 @@ const openRestaurant=r=>'<a class="btn primary" href="#ristorante/'+e(r.id)+'">S
 const scoreLabel=(n,max)=>n==null?'N/D':fmt(n)+' / '+max;
 function header(page){
   const active=page==='ristorante'||page==='confronto'?'ristoranti':page;
-  return '<header class="header"><div class="header-inner"><a class="wordmark" href="#ristoranti" aria-label="Garçon, ristoranti">Garçon<span>.</span></a><nav class="nav" aria-label="Menu guida">'+navItems.map(([id,text])=>'<button data-action="nav" data-page="'+id+'" class="'+(active===id?'active':'')+'"'+(active===id?' aria-current="page"':'')+'>'+text+'</button>').join('')+'</nav></div></header>';
+  return '<header class="header"><div class="header-inner"><a class="wordmark" href="#ristoranti" aria-label="Garçon, ristoranti">Garçon<span>.</span></a><nav class="nav" aria-label="Menu guida">'+navItems.map(([id,text,icon])=>'<button data-action="nav" data-page="'+id+'" class="'+(active===id?'active':'')+'"'+(active===id?' aria-current="page"':'')+'><img class="nav-icon" src="../assets/ui/'+icon+'.png" alt="" aria-hidden="true"><span>'+text+'</span></button>').join('')+'</nav></div></header>';
 }
 const footer=()=>'<footer class="pagefooter"><span>Garçon · Guida indipendente tra amici</span><span>Opinioni personali, non giudizi professionali.</span><a href="#chi-siamo">Come valutiamo</a></footer>';
 function filters(){
