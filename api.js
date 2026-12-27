@@ -62,6 +62,32 @@ export const auth={
   async recover(email,redirectTo){
     return request('/auth/v1/recover?redirect_to='+encodeURIComponent(redirectTo),{body:{email}});
   },
+  async changePassword(currentPassword,newPassword){
+    const original=session,g=generation;
+    if(!original?.user?.email)throw new ApiError('Accesso richiesto',401);
+    if(!navigator.onLine)throw new ApiError('Per cambiare password serve Internet.');
+    // Nuova autenticazione per verificare davvero la password corrente.
+    // La sessione di verifica resta in memoria: non sostituisce quella locale.
+    let verified;
+    try{
+      verified=normalize(await request('/auth/v1/token?grant_type=password',{body:{email:original.user.email,password:currentPassword}}));
+    }catch(error){
+      if(error.code==='invalid_credentials'||/invalid login credentials/i.test(error.message))throw new ApiError('La password attuale non è corretta.',error.status,error.code);
+      throw error;
+    }
+    try{
+      if(g!==generation||session?.user.id!==original.user.id||verified.user.id!==original.user.id)throw new ApiError('Sessione modificata',401);
+      await request('/auth/v1/user',{method:'PUT',body:{password:newPassword,current_password:currentPassword},token:verified.access_token});
+    }catch(error){
+      // Se il cambio fallisce, chiudi soltanto la sessione di verifica.
+      try{await request('/auth/v1/logout?scope=local',{token:verified.access_token});}catch{}
+      throw error;
+    }
+    // Dopo il cambio chiedi la revoca globale, senza conservare token temporanei.
+    let revoked=false;
+    try{await request('/auth/v1/logout?scope=global',{token:verified.access_token});revoked=true;}catch{}
+    return {revoked};
+  },
   async setRecoveredPassword(password,token){
     return request('/auth/v1/user',{method:'PUT',body:{password},token});
   },

@@ -79,3 +79,77 @@ test('revoca globale sessioni con token temporaneo, non persistito',async()=>{
   };
   await auth.endRecovery('mock-recovery');assert.equal(auth.session(),null);
 });
+
+test('cambio password: verifica credenziali correnti, usa il token nuovo in memoria e revoca globalmente',async()=>{
+  Object.defineProperty(globalThis,'navigator',{value:{onLine:true},configurable:true});
+  const calls=[];
+  globalThis.fetch=async (url,options)=>{
+    calls.push({url,options});
+    assert.equal(options.headers.apikey,CONFIG.publishableKey);
+    if(url.includes('grant_type=password')){
+      assert.deepEqual(JSON.parse(options.body),{email:user.email,password:'current-password'});
+      return json({access_token:calls.length===1?'old-access':'temporary-access',refresh_token:calls.length===1?'old-refresh':'temporary-refresh',expires_in:3600,user});
+    }
+    assert.equal(options.headers.Authorization,'Bearer temporary-access');
+    if(url.endsWith('/auth/v1/user')){
+      assert.equal(options.method,'PUT');
+      assert.deepEqual(JSON.parse(options.body),{password:'new-secret-password',current_password:'current-password'});
+      return json(user);
+    }
+    assert(url.endsWith('/logout?scope=global'));return json({});
+  };
+  await auth.login(user.email,'current-password');
+  assert.deepEqual(await auth.changePassword('current-password','new-secret-password'),{revoked:true});
+  assert.equal(calls.length,4);assert.equal(auth.session().access_token,'old-access');
+  const local=JSON.stringify([...memory.values()]);
+  for(const secret of ['current-password','new-secret-password','temporary-access','temporary-refresh'])assert(!local.includes(secret));
+  auth.clear();
+});
+
+test('cambio password: credenziali sbagliate non modificano password né sessione; errore PUT revoca solo sessione di verifica',async()=>{
+  let mode='login',calls=[];
+  globalThis.fetch=async(url,options)=>{
+    calls.push({url,options});
+    if(url.includes('grant_type=password')){
+      if(mode==='wrong')return json({msg:'Invalid login credentials',error_code:'invalid_credentials'},400);
+      return json({access_token:mode==='login'?'old-access':'temporary-access',refresh_token:'mock-refresh',expires_in:3600,user});
+    }
+    if(url.endsWith('/auth/v1/user'))return json({message:'Password troppo debole'},422);
+    assert(url.endsWith('/logout?scope=local'));assert.equal(options.headers.Authorization,'Bearer temporary-access');return json({});
+  };
+  await auth.login(user.email,'current-password');mode='wrong';calls=[];
+  await assert.rejects(auth.changePassword('wrong-password','new-secret-password'),/password attuale non è corretta/);
+  assert.equal(calls.length,1);assert.equal(auth.session().access_token,'old-access');
+  mode='update-error';calls=[];
+  await assert.rejects(auth.changePassword('current-password','new-secret-password'),/Password troppo debole/);
+  assert.equal(calls.length,3);assert.equal(auth.session().access_token,'old-access');
+  auth.clear();
+});
+
+test('cambio password: account non corrispondente non viene modificato; offline logout cancella il token locale',async()=>{
+  let mode='login',calls=[];
+  globalThis.fetch=async(url,options)=>{
+    calls.push({url,options});
+    if(url.includes('grant_type=password'))return json({access_token:mode==='login'?'old-access':'other-access',refresh_token:'mock-refresh',expires_in:3600,user:mode==='login'?user:{id:'other-user',email:'other@example.test'}});
+    assert(url.endsWith('/logout?scope=local'));assert.equal(options.headers.Authorization,'Bearer other-access');return json({});
+  };
+  await auth.login(user.email,'current-password');mode='other';calls=[];
+  await assert.rejects(auth.changePassword('current-password','new-secret-password'),/Sessione modificata/);
+  assert.equal(calls.length,2);assert.equal(auth.session().user.id,user.id);
+  navigator.onLine=false;calls=[];
+  await assert.rejects(auth.changePassword('current-password','new-secret-password'),/Internet/);
+  await auth.logout();assert.equal(auth.session(),null);assert.equal(calls.length,0);
+  navigator.onLine=true;
+});
+
+test('cambio riuscito con revoca globale non confermata: risposta distinta dal fallimento del cambio',async()=>{
+  let loginCount=0;
+  globalThis.fetch=async (url,options)=>{
+    if(url.includes('grant_type=password'))return json({access_token:'access-'+(++loginCount),refresh_token:'mock-refresh',expires_in:3600,user});
+    if(url.endsWith('/auth/v1/user'))return json(user);
+    assert(url.endsWith('/logout?scope=global'));return json({message:'Sessione scaduta'},401);
+  };
+  await auth.login(user.email,'current-password');
+  assert.deepEqual(await auth.changePassword('current-password','new-secret-password'),{revoked:false});
+  auth.clear();
+});

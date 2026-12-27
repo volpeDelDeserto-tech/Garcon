@@ -12,6 +12,7 @@ const blank=()=>({catalog:{members:[],seasons:[],season_members:[],restaurants:[
 const S={page:'home',id:null,year:null,me:null,data:blank(),drafts:{},pending:{},notes:[],syncing:false,last:null,error:'',ready:false,memberList:[],registrationList:[],accessStatus:'unknown',authMessage:'',registrationEmail:'',recoveryToken:null,loginMode:'login',archiveFilter:{},guideRows:[],guideQuery:'',trail:[],update:{kind:'unknown'},checkingUpdate:false};
 const esc=v=>String(v??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
 const e=esc;
+let accountBusy=false;
 const key=kind=>'user:'+auth.session()?.user.id+':'+kind;
 const date=v=>v?new Date(v+'T12:00:00').toLocaleDateString('it-IT',{day:'numeric',month:'long',year:'numeric'}):'—';
 const stateLabel=d=>d.published_at?'Conclusa':d.state==='in_attesa'?'In attesa':'Da valutare';
@@ -36,7 +37,7 @@ const routeLabel=r=>{
     if(r.id?.startsWith('restaurant:'))return 'Ristorante';
     return 'Statistica';
   }
-  return ({stats:'Statistiche',after:'Valuta ristorante',archive:'Archivio',dinner:'Cena',vote:'Valutazione','create-select':'Scegli anno',create:'Nuova cena',notes:'Note personali',settings:'Impostazioni',members:'Partecipanti',rules:'Regolamento',year:'Configurazione',unused:'Ristoranti inutilizzati','guide-admin':'Guida pubblica','guide-edit':'Pubblicazione'})[r.page]||'Indietro';
+  return ({stats:'Statistiche',after:'Valuta ristorante',archive:'Archivio',dinner:'Cena',vote:'Valutazione','create-select':'Scegli anno',create:'Nuova cena',notes:'Note personali',settings:'Impostazioni','change-password':'Cambia password',members:'Partecipanti',rules:'Regolamento',year:'Configurazione',unused:'Ristoranti inutilizzati','guide-admin':'Guida pubblica','guide-edit':'Pubblicazione'})[r.page]||'Indietro';
 };
 const title=(t,sub='')=>'<div class="pagehead"><button class="back" data-action="back">‹ &nbsp; '+e(routeLabel(S.trail.at(-1)))+'</button><h1>'+e(t)+'</h1>'+(sub?'<p class="muted">'+e(sub)+'</p>':'')+'</div>';
 function currentRoute(){return {page:S.page,id:S.id,year:S.year,scroll:window.scrollY||0};}
@@ -59,7 +60,7 @@ function remember(){return Promise.all([db.put(key('profile'),S.me),db.put(key('
 function saveDrafts(){return db.put(key('drafts'),S.drafts);}
 function savePending(){return db.put(key('pending'),S.pending);}
 function replaceDinner(d){const index=S.data.dinners.findIndex(x=>x.id===d.id);if(!d.published_at)d.published_ballots=[];if(index<0)S.data.dinners.unshift(d);else S.data.dinners[index]=d;}
-function safeRender(){if(!S.me||!['archive','vote','create','year','note-edit','admin-vote','edit-dinner','members','guide-admin','guide-edit'].includes(S.page))render();else{const el=document.querySelector('#sync-status');if(el)el.textContent=statusText();if(S.page==='archive'){const box=document.querySelector('#archive-results');if(box)box.innerHTML=archiveRows();}}}
+function safeRender(){if(!S.me||!['archive','vote','create','year','note-edit','admin-vote','edit-dinner','members','guide-admin','guide-edit','change-password'].includes(S.page))render();else{const el=document.querySelector('#sync-status');if(el)el.textContent=statusText();if(S.page==='archive'){const box=document.querySelector('#archive-results');if(box)box.innerHTML=archiveRows();}}}
 async function clearPrivateView(){
   S.me=null;S.data=blank();S.last=null;S.drafts={};S.pending={};S.notes=[];S.memberList=[];S.registrationList=[];S.guideRows=[];S.guideQuery='';S.trail=[];
   if(auth.session()){
@@ -87,7 +88,7 @@ async function loadLocal(){
 let syncTask=null;
 async function sync({manual=false}={}){
   if(syncTask)return syncTask;
-  if(!auth.session()||S.recoveryToken)return;
+  if(!auth.session()||S.recoveryToken||accountBusy)return;
   if(!navigator.onLine){S.error='Connessione assente';safeRender();return;}
   S.syncing=true;S.error='';safeRender();
   const account=auth.session().user.id;
@@ -180,7 +181,7 @@ function loginHtml(){
   if(auth.session()){
     const messages={pending:['In attesa di approvazione','La tua richiesta è stata ricevuta. L’amministratore deve associarti al gruppo.'],rejected:['Richiesta non approvata','Contatta l’amministratore del gruppo.'],disabled:['Account disabilitato','Contatta l’amministratore del gruppo.'],unverified:['Conferma e-mail richiesta','Conferma l’indirizzo e-mail prima di accedere.'],unknown:['Verifica account','Per verificare il tuo account serve la connessione.']};
     const msg=messages[S.accessStatus]||messages.unknown;
-    return intro+'<section class="card"><h2>'+msg[0]+'</h2><p>'+msg[1]+'</p><p class="small muted">'+e(auth.session()?.user.email)+'</p>'+notice(S.error,'error')+btn(S.syncing?'Verifica in corso…':'Controlla approvazione','sync','primary',S.syncing?'disabled':'')+btn('Esci','logout','secondary')+'</section>'+version;
+    return intro+'<section class="card"><h2>'+msg[0]+'</h2><p>'+msg[1]+'</p><p class="small muted">'+e(auth.session()?.user.email)+'</p>'+notice(S.error,'error')+btn(S.syncing?'Verifica in corso…':'Controlla approvazione','sync','primary',S.syncing?'disabled':'')+btn('Esci (logout)','logout','secondary')+'</section>'+version;
   }
   return intro+'<section class="card"><h2>Accedi</h2><form id="login-form" class="stack">'+emailField(S.registrationEmail)+field('Password','<input name="password" type="password" required autocomplete="current-password">')+'<div id="form-msg">'+notice(S.error,'error')+notice(S.authMessage,'ok')+'</div><button class="primary" type="submit">Entra</button>'+btn('Password dimenticata?','recover-mode','text-button')+btn('Crea account','register-mode','secondary')+btn('Reinvia conferma e-mail','confirm-mode','text-button')+'</form></section><p class="small muted">Accesso riservato ai partecipanti autorizzati. Per il primo accesso serve Internet.</p>'+version;
 }
@@ -198,7 +199,7 @@ function homeHtml(){
   return rusticBrand()+'<section class="home-content"><h1 class="home-greeting">Ciao, '+e(S.me.display_name)+'.</h1>'+updatePanel('home')+
     '<button class="home-main-action" data-action="nav" data-page="after">'+uiIcon('utensils')+'<span class="home-action-copy"><strong>Valuta ristorante</strong>'+(detail?'<span class="home-detail">'+e(detail)+'</span>':'')+'</span><span class="home-chevron" aria-hidden="true">›</span></button>'+
     '<nav class="home-grid" aria-label="Menu principale">'+tiles.map(([page,icon,label,display])=>'<button class="home-tile" data-action="nav" data-page="'+page+'" aria-label="'+label+'">'+uiIcon(icon)+'<span class="home-tile-label">'+display+'</span></button>').join('')+'</nav>'+
-    (S.error?notice(S.error,'error'):'')+'</section><footer class="home-footer" aria-label="Sincronizzazione"><span class="status" role="status"><i class="dot '+(statusGood()?'good':'')+'"></i><span id="sync-status">'+e(statusText())+'</span></span><span class="footer-divider" aria-hidden="true"></span><button class="home-sync" data-action="sync" '+(S.syncing?'disabled':'')+'>Aggiorna</button></footer>';
+    (S.error?notice(S.error,'error'):'')+'</section><footer class="home-footer" aria-label="Account e sincronizzazione"><span class="status" role="status"><i class="dot '+(statusGood()?'good':'')+'"></i><span id="sync-status">'+e(statusText())+'</span></span><span class="footer-divider" aria-hidden="true"></span><button class="home-sync" data-action="sync" '+(S.syncing?'disabled':'')+'>Aggiorna</button><button type="button" class="home-logout" data-action="logout">Esci (logout)</button></footer>';
 }
 function dinnerCard(d){
   const count=(d.attendees||[]).filter(a=>a.received).length;
@@ -407,8 +408,33 @@ function guideEditHtml(){
   if(!r)return title('Pubblicazione')+notice('Ristorante non disponibile.');
   return title('Pubblicazione',r.name)+'<form id="guide-form" class="stack"><section class="card"><p class="hint">'+e(r.eligible_visits)+' visite idonee su '+e(r.published_visits)+' cene concluse.</p><label class="check"><input type="checkbox" name="enabled" '+(r.enabled?'checked':'')+'> Mostra nella guida pubblica</label>'+field('Nome pubblico','<input name="name" required maxlength="250" value="'+e(r.public_name)+'">')+field('Località (facoltativa)','<input name="locality" maxlength="150" value="'+e(r.locality)+'" placeholder="Comune o indirizzo pubblico">')+(r.original_location?'<p class="hint">Località nell’archivio privato: '+e(r.original_location)+'</p>':'')+field('Categoria gastronomica (facoltativa)','<input name="category" maxlength="80" list="guide-categories" value="'+e(r.category)+'" placeholder="Es. Trattoria, Pizzeria, Pesce"><datalist id="guide-categories">'+[...new Set(S.guideRows.map(x=>x.category).filter(Boolean))].sort().map(x=>'<option value="'+e(x)+'"></option>').join('')+'</datalist>')+'<p class="hint">Verifica che nome, località e categoria non contengano informazioni personali. Quando abiliti il ristorante, anche le visite future saranno visibili dopo la conclusione se idonee. Disabilitandolo verrà rimosso dalle nuove consultazioni; non è possibile cancellare copie già salvate da terzi.</p></section><div id="form-msg"></div><button class="primary" type="submit">Salva pubblicazione</button></form>';
 }
+function changePasswordHtml(){
+  return title('Cambia password')+'<form id="change-password-form" class="stack"><section class="card"><p class="small muted">'+e(auth.session()?.user.email)+'</p>'+field('Password attuale','<input name="current" type="password" required autocomplete="current-password">')+field('Nuova password','<input name="password" type="password" required minlength="8" autocomplete="new-password">')+field('Conferma nuova password','<input name="confirm" type="password" required minlength="8" autocomplete="new-password">')+'<p class="hint">Almeno 8 caratteri. Non occorre ricevere un’e-mail. Dopo il cambio dovrai accedere di nuovo.</p>'+(!navigator.onLine?notice('Per cambiare password serve Internet.','error'):'')+'<div id="form-msg"></div><button class="primary" type="submit">Salva nuova password</button>'+btn('Annulla','back','secondary')+'</section></form>';
+}
+// Mantieni bozze, voti in coda e note private nello spazio locale dell'account.
+// Rimuovi solo profilo e archivio scaricabile di nuovo dal server.
+async function exitAccount({changed=false,revoked=true}={}){
+  const email=auth.session()?.user.email||'';
+  const userId=auth.session()?.user.id;
+  let cacheError=false;
+  if(userId){
+    try{await Promise.all(['snapshot','profile'].map(kind=>db.del('user:'+userId+':'+kind)));}
+    catch{cacheError=true;}
+  }
+  S.me=null;S.data=blank();S.notes=[];S.drafts={};S.pending={};S.last=null;
+  S.error='';S.accessStatus='unknown';S.loginMode='login';S.recoveryToken=null;
+  S.registrationEmail=changed?email:'';S.memberList=[];S.registrationList=[];
+  S.guideRows=[];S.guideQuery='';S.archiveFilter={};S.trail=[];S.page='home';S.id=null;S.year=null;
+  S.authMessage=changed?'Password aggiornata. Accedi con quella nuova.':'Disconnessione effettuata.';
+  if(changed&&!revoked)S.error='Password aggiornata, ma non è stato possibile confermare la revoca delle altre sessioni.';
+  if(cacheError)S.error+=(S.error?' ':'')+'Non è stato possibile ripulire completamente la cache locale.';
+  // auth.logout() cancella il token locale prima della richiesta di rete.
+  const leaving=changed?(auth.clear(),Promise.resolve()):auth.logout();
+  root.innerHTML='<main class="loading"><div class="wordmark">Garçon</div><p>Disconnessione…</p></main>';
+  try{await leaving;}finally{render();window.scrollTo(0,0);}
+}
 function settingsHtml(){
-  return title('Impostazioni')+'<div class="stack">'+updatePanel('settings')+'<section class="card"><h3>Account</h3><p>'+e(S.me.display_name)+(S.me.is_admin?' · Amministratore':' · Partecipante')+'</p><p class="small muted">'+e(auth.session()?.user.email)+'</p>'+btn('Esci','logout','secondary')+'</section><section class="card"><h3>Regolamento</h3>'+(S.data.catalog.seasons.length?S.data.catalog.seasons.map(s=>btn(String(s.year),'rules','secondary','data-year="'+s.year+'"')).join(''):'<p class="hint">Ancora nessun regolamento.</p>')+'</section>'+(S.me.is_admin?'<section class="card"><h3>Amministrazione</h3><p class="hint">Utenti, criteri e regolamenti</p>'+btn('Gestisci partecipanti','members','secondary')+btn('Guida pubblica','guide-admin','secondary')+btn('Ristoranti inutilizzati','unused','secondary')+btn('＋ Configura nuovo anno','year-new')+S.data.catalog.seasons.map(s=>btn('Modifica '+s.year,'year-edit','secondary','data-year="'+s.year+'"')).join('')+'</section>':'')+'<section class="card"><h3>Sincronizzazione</h3><p class="hint">Ultimo aggiornamento: '+e(S.last?new Date(S.last).toLocaleString('it-IT'):'mai')+'</p>'+btn('Sincronizza ora','sync','secondary')+'</section><section class="card"><h3>Esportazione</h3><p class="hint">Solo cene concluse; nessuna nota personale o voto in attesa.</p>'+btn('Esporta Excel (.xlsx)','excel','secondary')+(S.me.is_admin?btn('Backup JSON','backup','secondary')+btn('Ripristina da backup','restore','secondary')+'<input type="file" id="restore-file" accept=".json,application/json" hidden>':'')+'</section><p class="small muted">Garçon '+CONFIG.version+'</p></div>';
+  return title('Impostazioni')+'<div class="stack">'+updatePanel('settings')+'<section class="card"><h3>Account</h3><p>'+e(S.me.display_name)+(S.me.is_admin?' · Amministratore':' · Partecipante')+'</p><p class="small muted">'+e(auth.session()?.user.email)+'</p>'+btn('Cambia password','change-password','secondary')+btn('Esci (logout)','logout','secondary')+'</section><section class="card"><h3>Regolamento</h3>'+(S.data.catalog.seasons.length?S.data.catalog.seasons.map(s=>btn(String(s.year),'rules','secondary','data-year="'+s.year+'"')).join(''):'<p class="hint">Ancora nessun regolamento.</p>')+'</section>'+(S.me.is_admin?'<section class="card"><h3>Amministrazione</h3><p class="hint">Utenti, criteri e regolamenti</p>'+btn('Gestisci partecipanti','members','secondary')+btn('Guida pubblica','guide-admin','secondary')+btn('Ristoranti inutilizzati','unused','secondary')+btn('＋ Configura nuovo anno','year-new')+S.data.catalog.seasons.map(s=>btn('Modifica '+s.year,'year-edit','secondary','data-year="'+s.year+'"')).join('')+'</section>':'')+'<section class="card"><h3>Sincronizzazione</h3><p class="hint">Ultimo aggiornamento: '+e(S.last?new Date(S.last).toLocaleString('it-IT'):'mai')+'</p>'+btn('Sincronizza ora','sync','secondary')+'</section><section class="card"><h3>Esportazione</h3><p class="hint">Solo cene concluse; nessuna nota personale o voto in attesa.</p>'+btn('Esporta Excel (.xlsx)','excel','secondary')+(S.me.is_admin?btn('Backup JSON','backup','secondary')+btn('Ripristina da backup','restore','secondary')+'<input type="file" id="restore-file" accept=".json,application/json" hidden>':'')+'</section><p class="small muted">Garçon '+CONFIG.version+'</p></div>';
 }
 function rulesHtml(){
   const y=season(S.year);return title('Regolamento '+S.year)+'<section class="card"><p class="note-body">'+e(y?.rules||'Regolamento non ancora inserito.')+'</p><hr><h3>Criteri</h3>'+((y?.criteria||[]).map(c=>'<div class="row"><span>'+e(c.label)+'</span><strong>'+e(c.min)+'–'+e(c.max)+'</strong></div>').join(''))+'</section>';
@@ -469,7 +495,7 @@ function render(){
     case 'dinner':html=dinnerHtml(dinner(S.id));break;case 'vote':html=voteHtml(dinner(S.id));break;
     case 'archive':html=archiveHtml();break;case 'stats':html=statsHtml();break;case 'stat':html=statHtml(S.id);break;
     case 'notes':html=notesHtml();break;case 'note-edit':html=noteEditHtml();break;
-    case 'guide-admin':html=guideAdminHtml();break;case 'guide-edit':html=guideEditHtml();break;case 'members':html=adminMembersHtml();break;case 'unused':html=unusedHtml();break;case 'edit-dinner':html=editDinnerHtml();break;case 'admin-vote':html=adminVoteHtml();break;case 'settings':html=settingsHtml();break;case 'rules':html=rulesHtml();break;case 'year':html=yearHtml();break;
+    case 'guide-admin':html=guideAdminHtml();break;case 'guide-edit':html=guideEditHtml();break;case 'members':html=adminMembersHtml();break;case 'unused':html=unusedHtml();break;case 'edit-dinner':html=editDinnerHtml();break;case 'admin-vote':html=adminVoteHtml();break;case 'settings':html=settingsHtml();break;case 'change-password':html=changePasswordHtml();break;case 'rules':html=rulesHtml();break;case 'year':html=yearHtml();break;
     default:root.innerHTML='<main class="shell home-shell">'+homeHtml()+'</main>';return;
   }
   root.innerHTML='<main class="shell">'+html+footer()+'</main>';
@@ -493,6 +519,23 @@ async function submitForm(form){
     await rpc('garcon_admin_guide_save',{p_restaurant_id:r.id,p_enabled:enabled,p_public_name:name,p_locality:formValue(form,'locality').trim(),p_category:formValue(form,'category').trim()});
     // Ricarica dal server: l'esito non dipende da uno stato locale ottimistico.
     await loadGuideAdmin();returnTo('guide-admin');return;
+  }
+  if(form.id==='change-password-form'){
+    if(!S.me||!auth.session())throw new Error('Accesso richiesto.');
+    if(!navigator.onLine)throw new Error('Per cambiare password serve Internet.');
+    if(S.syncing)throw new Error('Attendi la fine della sincronizzazione.');
+    if(accountBusy)throw new Error('Operazione già in corso.');
+    const current=formValue(form,'current'),pw=formValue(form,'password');
+    if(!current)throw new Error('Inserisci la password attuale.');
+    if(pw.length<8)throw new Error('La nuova password deve avere almeno 8 caratteri.');
+    if(pw!==formValue(form,'confirm'))throw new Error('Le password non coincidono.');
+    if(pw===current)throw new Error('Scegli una password diversa da quella attuale.');
+    accountBusy=true;
+    try{
+      const result=await auth.changePassword(current,pw);
+      await exitAccount({changed:true,revoked:result.revoked});
+    }finally{accountBusy=false;}
+    return;
   }
   if(form.id==='recover-form'){
     await auth.recover(formValue(form,'email').trim(),CONFIG.webUrl);
@@ -587,7 +630,7 @@ async function submitForm(form){
   }
 }
 root.addEventListener('submit',async ev=>{
-  ev.preventDefault();const form=ev.target;if(form.dataset.busy)return;form.dataset.busy='1';const submit=form.querySelector('[type=submit],button:not([type])');if(submit)submit.disabled=true;
+  ev.preventDefault();const form=ev.target;if(form.dataset.busy||accountBusy)return;form.dataset.busy='1';const submit=form.querySelector('[type=submit],button:not([type])');if(submit)submit.disabled=true;
   formMsg(form,'');
   try{await submitForm(form);}catch(error){formMsg(form,error.message||'Operazione non riuscita.');}
   finally{delete form.dataset.busy;if(submit)submit.disabled=false;}
@@ -622,7 +665,7 @@ root.addEventListener('change',async ev=>{
   }
 });
 root.addEventListener('click',async ev=>{
-  const b=ev.target.closest('button[data-action]');if(!b||b.disabled)return;
+  const b=ev.target.closest('button[data-action]');if(!b||b.disabled||accountBusy)return;
   const {action,page,id,year}=b.dataset;
   try{
     if(action==='check-update'){await checkUpdates(true);return;}
@@ -635,6 +678,7 @@ root.addEventListener('click',async ev=>{
     if(action==='register-mode'){S.loginMode='register';S.error='';render();return;}
     if(action==='confirm-mode'){S.loginMode='confirm-email';S.error='';render();return;}
     if(action==='login-mode'){S.loginMode='login';S.recoveryToken=null;S.error='';render();return;}
+    if(action==='change-password'){if(!S.me||!auth.session())throw new Error('Accesso richiesto.');nav('change-password');return;}
     if(action==='back'){goBack();return;}
     if(action==='nav'){nav(page);return;}
     if(action==='clear-filters'){S.archiveFilter={};render();return;}
@@ -699,9 +743,13 @@ root.addEventListener('click',async ev=>{
     if(action==='year-new'){nav('year');return;}
     if(action==='year-edit'){nav('year',null,Number(year));return;}
     if(action==='logout'){
-      if(Object.keys(S.pending).length&&!confirm('Ci sono voti ancora da inviare. Uscire comunque? Saranno conservati per questo account.'))return;
+      if(!auth.session())return;
       if(S.syncing)throw new Error('Attendi la fine della sincronizzazione.');
-      await db.del(key('snapshot'));await db.del(key('profile'));S.me=null;S.data=blank();S.notes=[];S.drafts={};S.pending={};S.last=null;S.error='';S.accessStatus='unknown';S.loginMode='login';S.authMessage='';S.memberList=[];S.registrationList=[];S.guideRows=[];S.guideQuery='';S.trail=[];await auth.logout();render();return;
+      const question=Object.keys(S.pending).length?'Ci sono voti ancora da inviare. Uscire comunque? Saranno conservati per questo account.':'Vuoi uscire da Garçon? Le bozze e le note personali saranno conservate.';
+      if(!confirm(question))return;
+      accountBusy=true;
+      try{await exitAccount();}finally{accountBusy=false;}
+      return;
     }
   }catch(error){if(error.name!=='AbortError')alert(error.message||'Operazione non riuscita.');}
 });
@@ -723,7 +771,7 @@ async function init(){
     if(frag.has('error')){history.replaceState(null,'',location.pathname+location.search);S.error='Link scaduto o non valido. Richiedine uno nuovo.';}
 
     if('serviceWorker' in navigator&&!globalThis.Capacitor?.isNativePlatform?.()){navigator.serviceWorker.register('./sw.js').catch(()=>{});}
-    if(globalThis.Capacitor?.isNativePlatform?.())globalThis.Capacitor.Plugins.App?.addListener('backButton',()=>{if(S.me&&S.page!=='home')goBack();else globalThis.Capacitor.Plugins.App.minimizeApp();});
+    if(globalThis.Capacitor?.isNativePlatform?.())globalThis.Capacitor.Plugins.App?.addListener('backButton',()=>{if(accountBusy)return;if(S.me&&S.page!=='home')goBack();else globalThis.Capacitor.Plugins.App.minimizeApp();});
     if(auth.session())await loadLocal();
     S.ready=true;render();
     checkUpdates();
